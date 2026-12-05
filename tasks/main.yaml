@@ -514,6 +514,81 @@
     - { name: "kernel.apparmor_restrict_unprivileged_userns", value: 1 }
     - { name: "kernel.unprivileged_bpf_disabled", value: 1 }
 
+# Not CIS (except 1.5.x): kernel hardening sysctls. Several are Ubuntu defaults,
+# set explicitly so they can't silently regress.
+# kexec_load_disabled is a one-way switch until reboot.
+- name: "Kernel hardening sysctls"
+  ansible.posix.sysctl:
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
+    reload: true
+    ignoreerrors: true
+  with_items:
+    # hide kernel pointers and logs from non-root (exploit info leaks)
+    - { name: "kernel.kptr_restrict", value: 2 }
+    - { name: "kernel.dmesg_restrict", value: 1 }
+    # no loading a replacement kernel at runtime
+    - { name: "kernel.kexec_load_disabled", value: 1 }
+    # constant blinding in the BPF JIT for all users
+    - { name: "net.core.bpf_jit_harden", value: 2 }
+    # only ptrace your own descendants (Ubuntu default)
+    - { name: "kernel.yama.ptrace_scope", value: 1 }
+    # full ASLR (1.5.3)
+    - { name: "kernel.randomize_va_space", value: 2 }
+    - { name: "fs.protected_hardlinks", value: 1 }
+    - { name: "fs.protected_symlinks", value: 1 }
+    # no core dumps from setuid programs (1.5.1)
+    - { name: "fs.suid_dumpable", value: 0 }
+
+# Core dumps can contain secrets (vault, keystone, ...), disable them for login
+# sessions (limits.d), services (systemd DefaultLimitCORE) and systemd-coredump.
+- name: "Disable core dumps for login sessions"
+  ansible.builtin.copy:
+    dest: /etc/security/limits.d/99-disable-core-dumps-ansible.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      * hard core 0
+
+- name: "Create systemd config directories"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  with_items:
+    - /etc/systemd/system.conf.d
+    - /etc/systemd/coredump.conf.d
+
+- name: "Disable core dumps for services"
+  ansible.builtin.copy:
+    dest: /etc/systemd/system.conf.d/99-disable-core-dumps-ansible.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Manager]
+      DefaultLimitCORE=0
+  register: ansible_bootstrap_systemd_core
+
+- name: "Disable systemd-coredump storage"
+  ansible.builtin.copy:
+    dest: /etc/systemd/coredump.conf.d/99-disable-core-dumps-ansible.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Coredump]
+      Storage=none
+      ProcessSizeMax=0
+
+- name: "Apply systemd manager config" # noqa: no-handler
+  ansible.builtin.systemd_service:
+    daemon_reexec: true
+  when: ansible_bootstrap_systemd_core.changed
+
 - name: "5.2 SSH Server Configuration Template"
   ansible.builtin.template:
     src: etc/ssh/sshd_config
