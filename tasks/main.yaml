@@ -276,6 +276,35 @@
     state: started
     enabled: true
 
+# auditd records security-relevant changes (identity files, sudo, sshd config,
+# module loads, ...). The log is shipped by fluentbit below.
+- name: Install auditd
+  ansible.builtin.package:
+    name:
+      - auditd
+    state: present
+
+- name: Configure audit rules
+  ansible.builtin.template:
+    src: etc/audit/rules.d/50-ansible.rules
+    dest: /etc/audit/rules.d/50-ansible.rules
+    mode: "0640"
+    owner: root
+    group: root
+  register: ansible_bootstrap_audit_rules
+
+- name: Enable and start auditd
+  ansible.builtin.systemd_service:
+    name: auditd
+    enabled: true
+    state: started
+
+# auditd refuses `systemctl restart` (RefuseManualStop), reload rules instead
+- name: Load audit rules # noqa: no-handler
+  ansible.builtin.command: augenrules --load
+  changed_when: true
+  when: ansible_bootstrap_audit_rules.changed
+
 - name: Install Fluentbit keyring
   ansible.builtin.get_url:
     url: https://packages.fluentbit.io/fluentbit.key
@@ -330,6 +359,7 @@
     owner: root
     group: root
   with_items:
+    - 00_audit-log.conf
     - 00_auth-log.conf
     - 00_kern-log.conf
     - 00_systemd.conf
