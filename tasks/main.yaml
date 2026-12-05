@@ -18,6 +18,21 @@
     path: /ansible_bootstrap_apt_upgrade
   register: ansible_bootstrap_apt_upgrade
 
+# On first boot cloud-init and the apt-daily timers (Persistent=true, so they fire
+# right away on a fresh clone) can be upgrading packages at the same time. Wait for
+# them so the upgrade below isn't racing them for the dpkg lock.
+- name: Wait for cloud-init and apt-daily jobs to finish
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if command -v cloud-init >/dev/null; then
+      cloud-init status --wait >/dev/null || [ $? -eq 2 ] # 2 = done with recoverable errors
+    fi
+    systemd-run --property="After=apt-daily.service apt-daily-upgrade.service" --wait /bin/true
+  args:
+    executable: /bin/bash
+  changed_when: false
+  when: not ansible_bootstrap_apt_upgrade.stat.exists
+
 - name: Upgrade all packages
   ansible.builtin.apt:
     upgrade: "full"
@@ -34,11 +49,42 @@
     force: false
     mode: "0755"
 
+# Something other than the task above (e.g. unattended-upgrades) may have done the
+# upgrade, so also reboot whenever the system says it needs one.
+- name: Check if a reboot is required
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: ansible_bootstrap_reboot_required
+  when: not ansible_bootstrap_apt_upgrade.stat.exists
+
 - name: Reboot # noqa: no-handler
   ansible.builtin.reboot:
     post_reboot_delay: 30
     reboot_timeout: 300
-  when: upgrade_all.changed
+  when: >-
+    not ansible_bootstrap_apt_upgrade.stat.exists and
+    (upgrade_all.changed or ansible_bootstrap_reboot_required.stat.exists)
+
+# apt autoremove always keeps the running kernel and one previous kernel as a
+# fallback. After the reboot above we're on the newest kernel, so remove every other
+# kernel package; old kernels otherwise stay in images and add 1000+ CVEs.
+- name: Remove kernel packages not matching the running kernel
+  ansible.builtin.shell: |
+    set -euo pipefail
+    running=$(uname -r | sed -E 's/-[a-z]+$//') # e.g. 6.8.0-155-generic -> 6.8.0-155
+    old=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'linux-*' \
+      | awk '$1 == "ii" {print $2}' \
+      | grep -E '^linux-(image|image-unsigned|modules|modules-extra|headers|tools|cloud-tools)-[0-9]' \
+      | grep -Ev -- "-${running}(-|$)" || true)
+    if [ -n "${old}" ]; then
+      DEBIAN_FRONTEND=noninteractive apt-get purge -y ${old}
+      echo "purged: ${old}"
+    fi
+  args:
+    executable: /bin/bash
+  register: ansible_bootstrap_kernel_purge
+  changed_when: "'purged:' in ansible_bootstrap_kernel_purge.stdout"
+  when: not ansible_bootstrap_apt_upgrade.stat.exists
 
 - name: Place unattended-upgrades-reboot service
   ansible.builtin.template:
