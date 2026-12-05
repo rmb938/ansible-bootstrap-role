@@ -315,6 +315,28 @@
   changed_when: true
   when: ansible_bootstrap_audit_rules.changed
 
+# Kernel command line for AppArmor and early audit (see the file). Only where
+# GRUB is the bootloader. Takes effect on the next boot.
+- name: "1.3.1.2, 6.2.1.3 - 6.2.1.4 Check for GRUB"
+  ansible.builtin.stat:
+    path: /usr/sbin/update-grub
+  register: ansible_bootstrap_update_grub
+
+- name: "1.3.1.2, 6.2.1.3 - 6.2.1.4 Kernel command line"
+  ansible.builtin.template:
+    src: etc/default/grub.d/60-cis-ansible.cfg
+    dest: /etc/default/grub.d/60-cis-ansible.cfg
+    owner: root
+    group: root
+    mode: "0644"
+  register: ansible_bootstrap_grub_cmdline
+  when: ansible_bootstrap_update_grub.stat.exists
+
+- name: "1.3.1.2, 6.2.1.3 - 6.2.1.4 Update GRUB config" # noqa: no-handler
+  ansible.builtin.command: update-grub
+  changed_when: true
+  when: ansible_bootstrap_grub_cmdline.changed
+
 - name: Install Fluentbit keyring
   ansible.builtin.get_url:
     url: https://packages.fluentbit.io/fluentbit.key
@@ -611,6 +633,63 @@
     group: root
     mode: "0600"
   when: ansible_bootstrap_passwd_backup.stat.exists
+
+# Interactive users' dotfiles (.bashrc, .profile, ...) no more than 0740.
+- name: "7.2.10 Get users"
+  ansible.builtin.getent:
+    database: passwd
+
+# getent_passwd: user -> [password, uid, gid, gecos, home, shell]
+- name: "7.2.10 Find user initialization files"
+  ansible.builtin.find:
+    paths: "{{ item.value[4] }}"
+    patterns: ".*"
+    hidden: true
+    file_type: file
+  loop: "{{ ansible_facts.getent_passwd | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  # interactive users, not nobody (65534)
+  when: item.value[1] | int >= 1000 and item.value[1] | int != 65534
+  register: ansible_bootstrap_user_init_files
+
+- name: "7.2.10 Permissions on user initialization files"
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    mode: "u-s,g-wxs,o-rwx"
+  loop: "{{ ansible_bootstrap_user_init_files.results | selectattr('files', 'defined')
+    | map(attribute='files') | flatten }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+# Log files no more than 0640. wtmp/btmp/lastlog are left alone (CIS excludes
+# them, `last`/`lastlog` need them group readable).
+- name: "6.1.4.1 Permissions on log files"
+  ansible.builtin.command:
+    argv:
+      - find
+      - /var/log
+      - -type
+      - f
+      - -perm
+      - /g+wx,o+rwx
+      - "!"
+      - -name
+      - "wtmp*"
+      - "!"
+      - -name
+      - "btmp*"
+      - "!"
+      - -name
+      - "lastlog*"
+      - -print
+      - -exec
+      - chmod
+      - g-wx,o-rwx
+      - "{}"
+      - +
+  register: ansible_bootstrap_log_perms
+  changed_when: ansible_bootstrap_log_perms.stdout | length > 0
 
 - name: "3.3.2 Disable sending ICMP redirects"
   ansible.posix.sysctl:
