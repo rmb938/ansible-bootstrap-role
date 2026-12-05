@@ -36,7 +36,6 @@ UsePAM yes
 KbdInteractiveAuthentication no
 
 # Custom Config for CIS
-Protocol 2
 X11Forwarding no
 MaxAuthTries 4
 IgnoreRhosts yes
@@ -46,7 +45,8 @@ PermitEmptyPasswords no
 PermitUserEnvironment no
 MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512,hmac-sha2-256
 ClientAliveInterval 300
-ClientAliveCountMax 0
+# CIS 5.1.7: > 0, drops a dead connection after 3 unanswered keepalives (15m)
+ClientAliveCountMax 3
 LoginGraceTime 60
 AllowTcpForwarding no
 MaxStartups 10:30:60
