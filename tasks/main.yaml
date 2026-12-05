@@ -208,6 +208,9 @@
       - multipath-tools
       - udisks2
       - packagekit
+      # 2.3.4 telnet client (telnet is a transitional package for inetutils-telnet)
+      - telnet
+      - inetutils-telnet
     state: absent
     purge: true
     autoremove: true
@@ -480,6 +483,104 @@
     name: rsync
     enabled: false
     masked: true
+
+# Login banners. Plain copy (no ansible_managed header) since these are shown to
+# users. issue.net is the ssh pre-login banner (sshd_config Banner).
+- name: "1.7.1.4 - 1.7.1.6 Login banners"
+  ansible.builtin.copy:
+    dest: "{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      Authorized use only. All activity may be monitored and reported.
+  with_items:
+    - /etc/motd
+    - /etc/issue.net
+
+- name: "4.2.2.2 - 4.2.2.3 journald compression and persistent storage"
+  community.general.ini_file:
+    path: /etc/systemd/journald.conf
+    section: Journal
+    option: "{{ item.option }}"
+    value: "{{ item.value }}"
+    no_extra_spaces: true
+    mode: "0644"
+  with_items:
+    - { option: "Compress", value: "yes" }
+    - { option: "Storage", value: "persistent" }
+  register: ansible_bootstrap_journald_config
+
+- name: "4.2.2 Restart journald if config changed" # noqa: no-handler
+  ansible.builtin.systemd_service:
+    name: systemd-journald
+    state: restarted
+  when: ansible_bootstrap_journald_config.changed
+
+- name: "5.1.2 Permissions on /etc/crontab"
+  ansible.builtin.file:
+    path: /etc/crontab
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: "5.1.3 - 5.1.7 Permissions on cron directories"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  with_items:
+    - /etc/cron.hourly
+    - /etc/cron.daily
+    - /etc/cron.weekly
+    - /etc/cron.monthly
+    - /etc/cron.d
+
+# Only root may use crontab/at. All cron jobs in our images are root's.
+- name: "5.1.8 Remove cron/at deny files"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  with_items:
+    - /etc/cron.deny
+    - /etc/at.deny
+
+- name: "5.1.8 Restrict cron/at to root"
+  ansible.builtin.copy:
+    dest: "{{ item }}"
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      root
+  with_items:
+    - /etc/cron.allow
+    - /etc/at.allow
+
+# Without a wheel group pam_wheel uses gid 0 (root), so only root can su. Admins
+# use sudo, nothing in the images uses su.
+- name: "5.6 Restrict su"
+  ansible.builtin.lineinfile:
+    path: /etc/pam.d/su
+    # only the plain (commented) "auth required pam_wheel.so" line, not the
+    # "trust"/"deny group=" examples below it
+    regexp: '^#?\s*auth\s+required\s+pam_wheel\.so(\s+use_uid)?\s*$'
+    line: "auth       required   pam_wheel.so use_uid"
+
+- name: "6.1.6 Check /etc/passwd-"
+  ansible.builtin.stat:
+    path: /etc/passwd-
+  register: ansible_bootstrap_passwd_backup
+
+- name: "6.1.6 Permissions on /etc/passwd-"
+  ansible.builtin.file:
+    path: /etc/passwd-
+    owner: root
+    group: root
+    mode: "0600"
+  when: ansible_bootstrap_passwd_backup.stat.exists
 
 - name: "3.1.2"
   ansible.posix.sysctl:
