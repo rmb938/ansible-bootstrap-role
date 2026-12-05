@@ -1,7 +1,6 @@
 ---
 # TODO: CIS benchmark fixing once it's released for 24.04
 
-# TODO: add NTP server
 - name: Install Qemu Guest Agents
   ansible.builtin.package:
     name:
@@ -12,6 +11,49 @@
 - name: Set timezone
   community.general.timezone:
     name: America/Chicago
+
+# Accurate time matters for TLS cert validity, Vault token TTLs and Keystone tokens.
+- name: Install systemd-timesyncd
+  ansible.builtin.package:
+    name:
+      - systemd-timesyncd
+    state: present
+
+- name: Create timesyncd config directory
+  ansible.builtin.file:
+    path: /etc/systemd/timesyncd.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configure NTP servers
+  ansible.builtin.copy:
+    dest: /etc/systemd/timesyncd.conf.d/50-ntp-ansible.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # {{ ansible_managed }}
+      [Time]
+      NTP={{ ntp_servers | join(' ') }}
+  register: ansible_bootstrap_timesyncd_config
+
+- name: Enable and start systemd-timesyncd
+  ansible.builtin.systemd_service:
+    name: systemd-timesyncd
+    enabled: true
+    state: started
+
+- name: Restart systemd-timesyncd if config changed # noqa: no-handler
+  ansible.builtin.systemd_service:
+    name: systemd-timesyncd
+    state: restarted
+  when: ansible_bootstrap_timesyncd_config.changed
+
+- name: Enable NTP synchronization
+  ansible.builtin.command: timedatectl set-ntp true
+  changed_when: false
 
 - name: Check if already apt upgraded
   stat:
