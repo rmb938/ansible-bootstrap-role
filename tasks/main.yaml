@@ -678,12 +678,17 @@
     regexp: '^([ \t]*net\.ipv4\.conf\.(all|default)\.rp_filter[ \t]*=[ \t]*)2[ \t]*$'
     replace: '\g<1>1'
 
-# Kernel default, set so it's in the persistent config too.
-- name: "3.3.10 Enable TCP SYN cookies"
+# Kernel defaults, set so they're in the persistent config too (ufw's
+# sysctl.conf used to carry the ICMP ones).
+- name: "3.3.3, 3.3.4, 3.3.10 Ignore bogus/broadcast ICMP, enable TCP SYN cookies"
   ansible.posix.sysctl:
-    name: net.ipv4.tcp_syncookies
-    value: 1
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
     reload: true
+  with_items:
+    - { name: "net.ipv4.icmp_ignore_bogus_error_responses", value: 1 }
+    - { name: "net.ipv4.icmp_echo_ignore_broadcasts", value: 1 }
+    - { name: "net.ipv4.tcp_syncookies", value: 1 }
 
 # We like ipv6 RA so not setting this
 # - name: "3.3.11 Do not accept IPv6 router advertisements"
