@@ -214,6 +214,8 @@
       # 2.2.6 ftp client
       - ftp
       - tnftp
+      # 2.1.13 nothing uses rsync (or ansible's synchronize)
+      - rsync
       # 1.5.5 crash reporter, uploads crash dumps (core dumps are disabled anyway)
       - apport
       # 4.2/4.3 inactive, we don't run a host firewall yet. Its sysctl.conf also
@@ -492,12 +494,6 @@
       blacklist usb-storage
       install usb_storage /bin/false
       {% endif %}
-
-- name: "2.1.13 Mask rsync service"
-  ansible.builtin.systemd_service:
-    name: rsync
-    enabled: false
-    masked: true
 
 # Login banners. Plain copy (no ansible_managed header) since these are shown to
 # users. issue is the console pre-login banner (no OS version, CIS 1.6.2),
