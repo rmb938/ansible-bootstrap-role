@@ -28,15 +28,12 @@
     mode: "0755"
 
 - name: Configure NTP servers
-  ansible.builtin.copy:
+  ansible.builtin.template:
+    src: etc/systemd/timesyncd.conf.d/50-ntp-ansible.conf
     dest: /etc/systemd/timesyncd.conf.d/50-ntp-ansible.conf
     owner: root
     group: root
     mode: "0644"
-    content: |
-      # Managed by Ansible (rmb938.bootstrap)
-      [Time]
-      NTP={{ ntp_servers | join(' ') }}
   register: ansible_bootstrap_timesyncd_config
 
 - name: Enable and start systemd-timesyncd
