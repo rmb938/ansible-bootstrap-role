@@ -159,6 +159,20 @@
       - vim
     state: present
 
+# Desktop/hardware oriented services shipped in the Ubuntu cloud image that headless
+# servers don't use. Less code running means fewer future CVEs.
+- name: Remove unneeded packages
+  ansible.builtin.apt:
+    name:
+      - snapd
+      - modemmanager
+      - multipath-tools
+      - udisks2
+      - packagekit
+    state: absent
+    purge: true
+    autoremove: true
+
 - name: Install Smallstep keyring
   ansible.builtin.get_url:
     url: https://packages.smallstep.com/keys/apt/repo-signing-key.gpg
