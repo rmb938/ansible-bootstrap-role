@@ -34,7 +34,7 @@
     group: root
     mode: "0644"
     content: |
-      # {{ ansible_managed }}
+      # Managed by Ansible (rmb938.bootstrap)
       [Time]
       NTP={{ ntp_servers | join(' ') }}
   register: ansible_bootstrap_timesyncd_config
