@@ -2,3 +2,7 @@
 is_packer: false
 step_ca_url: null
 step_ca_fingerprint: ""
+# Hostname first, IP as well so time sync still works if DNS doesn't.
+ntp_servers:
+  - pfsense.rmb938.me
+  - 192.168.20.254
