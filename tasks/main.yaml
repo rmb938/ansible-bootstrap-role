@@ -194,6 +194,8 @@
       - unzip
       - gnupg2
       - vim
+      # 1.3.1.1 aa-status, aa-enforce, ...
+      - apparmor-utils
     state: present
 
 # Desktop/hardware oriented services shipped in the Ubuntu cloud image that headless
@@ -209,6 +211,14 @@
       # 2.2.4 telnet client (telnet is a transitional package for inetutils-telnet)
       - telnet
       - inetutils-telnet
+      # 2.2.6 ftp client
+      - ftp
+      - tnftp
+      # 1.5.5 crash reporter, uploads crash dumps (core dumps are disabled anyway)
+      - apport
+      # 4.2/4.3 inactive, we don't run a host firewall yet. Its sysctl.conf also
+      # carries log_martians=0, which conflicts with 3.3.9.
+      - ufw
     state: absent
     purge: true
     autoremove: true
@@ -438,10 +448,12 @@
     fluentbit_parsers.changed
     )
 
-- name: Set Shell Timeout
+# Three separate lines, the form CIS 5.4.3.2 checks for.
+- name: "5.4.3.2 Set Shell Timeout"
   ansible.builtin.copy:
     content: |
-      readonly TMOUT=300
+      TMOUT=300
+      readonly TMOUT
       export TMOUT
     dest: /etc/profile.d/shell_timeout.sh
     mode: "0644"
@@ -453,6 +465,8 @@
 # Guide cis_level1_server profile, see proxmox-images
 # scripts/provisioner-shell-local-cis.sh.
 
+# "blacklist" stops the module being auto-loaded by alias, "install ... /bin/false"
+# makes an explicit modprobe fail. CIS 24.04 checks for both.
 - name: "1.1.1.1 - 1.1.1.9 Disable unused filesystem kernel modules"
   ansible.builtin.copy:
     dest: /etc/modprobe.d/disabled-fs-ansible.conf
@@ -460,16 +474,23 @@
     group: root
     mode: "0644"
     content: |
-      install cramfs /bin/true
-      install freevxfs /bin/true
-      install jffs2 /bin/true
-      install hfs /bin/true
-      install hfsplus /bin/true
-      install squashfs /bin/true
-      install udf /bin/true
-      install vfat /bin/true
+      blacklist cramfs
+      install cramfs /bin/false
+      blacklist freevxfs
+      install freevxfs /bin/false
+      blacklist jffs2
+      install jffs2 /bin/false
+      blacklist hfs
+      install hfs /bin/false
+      blacklist hfsplus
+      install hfsplus /bin/false
+      blacklist squashfs
+      install squashfs /bin/false
+      blacklist udf
+      install udf /bin/false
       {% if ansible_system_vendor != "Raspberry Pi Foundation" %}
-      install usb_storage /bin/true
+      blacklist usb-storage
+      install usb_storage /bin/false
       {% endif %}
 
 - name: "2.1.13 Mask rsync service"
@@ -479,8 +500,9 @@
     masked: true
 
 # Login banners. Plain copy (no ansible_managed header) since these are shown to
-# users. issue.net is the ssh pre-login banner (sshd_config Banner).
-- name: "1.6.1, 1.6.3 Login banners"
+# users. issue is the console pre-login banner (no OS version, CIS 1.6.2),
+# issue.net is the ssh pre-login banner (sshd_config Banner).
+- name: "1.6.1 - 1.6.3 Login banners"
   ansible.builtin.copy:
     dest: "{{ item }}"
     owner: root
@@ -490,9 +512,12 @@
       Authorized use only. All activity may be monitored and reported.
   with_items:
     - /etc/motd
+    - /etc/issue
     - /etc/issue.net
 
-- name: "6.1.2.3 - 6.1.2.4 journald compression and persistent storage"
+# ForwardToSyslog is the default, set explicitly (CIS 6.1.3.3): rsyslog writes
+# auth.log and kern.log from it, which fluent-bit ships.
+- name: "6.1.2.3 - 6.1.2.4, 6.1.3.3 journald compression, storage and syslog"
   community.general.ini_file:
     path: /etc/systemd/journald.conf
     section: Journal
@@ -503,6 +528,7 @@
   with_items:
     - { option: "Compress", value: "yes" }
     - { option: "Storage", value: "persistent" }
+    - { option: "ForwardToSyslog", value: "yes" }
   register: ansible_bootstrap_journald_config
 
 - name: "6.1.2 Restart journald if config changed" # noqa: no-handler
@@ -541,27 +567,41 @@
     - /etc/cron.deny
     - /etc/at.deny
 
+# cron.allow is group crontab (the setgid crontab binary reads it), CIS 2.4.1.8.
 - name: "2.4.1.8, 2.4.2.1 Restrict cron/at to root"
   ansible.builtin.copy:
-    dest: "{{ item }}"
+    dest: "{{ item.path }}"
     owner: root
-    group: root
-    mode: "0600"
+    group: "{{ item.group }}"
+    mode: "0640"
     content: |
       root
   with_items:
-    - /etc/cron.allow
-    - /etc/at.allow
+    - { path: /etc/cron.allow, group: crontab }
+    - { path: /etc/at.allow, group: root }
 
-# Without a wheel group pam_wheel uses gid 0 (root), so only root can su. Admins
-# use sudo, nothing in the images uses su.
+# Only members of the empty sugroup may su, so nobody can. Admins use sudo,
+# nothing in the images uses su.
+- name: "5.2.7 Create empty su group"
+  ansible.builtin.group:
+    name: sugroup
+    system: true
+
 - name: "5.2.7 Restrict su"
   ansible.builtin.lineinfile:
     path: /etc/pam.d/su
     # only the plain (commented) "auth required pam_wheel.so" line, not the
     # "trust"/"deny group=" examples below it
-    regexp: '^#?\s*auth\s+required\s+pam_wheel\.so(\s+use_uid)?\s*$'
-    line: "auth       required   pam_wheel.so use_uid"
+    regexp: '^#?\s*auth\s+required\s+pam_wheel\.so(\s+use_uid)?(\s+group=sugroup)?\s*$'
+    line: "auth       required   pam_wheel.so use_uid group=sugroup"
+
+# Accounts with an empty password can't log in. Nobody has one (ubuntu is
+# locked, ssh is key only). pam-auth-update leaves a locally edited file alone.
+- name: "5.3.3.4.1 Remove nullok from pam_unix"
+  ansible.builtin.replace:
+    path: /etc/pam.d/common-auth
+    regexp: '^(auth\s.*pam_unix\.so.*?)\s+nullok\b'
+    replace: '\1'
 
 - name: "7.1.2 Check /etc/passwd-"
   ansible.builtin.stat:
@@ -634,6 +674,21 @@
     - { name: "net.ipv4.conf.all.rp_filter", value: 1 }
     - { name: "net.ipv4.conf.default.rp_filter", value: 1 }
 
+# Ubuntu's own file sets loose mode (2). The value above (sysctl.conf, applied
+# last) already wins at runtime, this removes the conflicting config.
+- name: "3.3.7 Reverse path filtering in Ubuntu's network security sysctl file"
+  ansible.builtin.replace:
+    path: /etc/sysctl.d/10-network-security.conf
+    regexp: '^([ \t]*net\.ipv4\.conf\.(all|default)\.rp_filter[ \t]*=[ \t]*)2[ \t]*$'
+    replace: '\g<1>1'
+
+# Kernel default, set so it's in the persistent config too.
+- name: "3.3.10 Enable TCP SYN cookies"
+  ansible.posix.sysctl:
+    name: net.ipv4.tcp_syncookies
+    value: 1
+    reload: true
+
 # We like ipv6 RA so not setting this
 # - name: "3.3.11 Do not accept IPv6 router advertisements"
 #   ansible.posix.sysctl:
@@ -651,10 +706,14 @@
     group: root
     mode: "0644"
     content: |
-      install dccp /bin/true
-      install sctp /bin/true
-      install rds /bin/true
-      install tipc /bin/true
+      blacklist dccp
+      install dccp /bin/false
+      blacklist sctp
+      install sctp /bin/false
+      blacklist rds
+      install rds /bin/false
+      blacklist tipc
+      install tipc /bin/false
 
 # Not CIS: unused protocols / filesystems / servers that an unprivileged user could
 # otherwise get auto-loaded (socket(), mount) and that regularly have kernel CVEs.
@@ -767,6 +826,22 @@
     daemon_reexec: true
   when: ansible_bootstrap_systemd_core.changed
 
+- name: "5.1.1 Find sshd drop-in configs"
+  ansible.builtin.find:
+    paths: /etc/ssh/sshd_config.d
+    patterns: "*.conf"
+  register: ansible_bootstrap_sshd_dropins
+
+- name: "5.1.1 Permissions on sshd drop-in configs"
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ ansible_bootstrap_sshd_dropins.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+
 - name: "5.1 SSH Server Configuration Template"
   ansible.builtin.template:
     src: etc/ssh/sshd_config
@@ -803,4 +878,44 @@
     mode: "0440"
     content: |
       Defaults use_pty
+    validate: /usr/sbin/visudo -cf %s
+
+# A dedicated sudo log as well as auth.log.
+- name: "5.2.3 sudo log file"
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/50-logfile-ansible
+    owner: root
+    group: root
+    mode: "0440"
+    content: |
+      Defaults logfile="/var/log/sudo.log"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: "5.2.3 Rotate the sudo log"
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/sudo-ansible
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      /var/log/sudo.log {
+          weekly
+          rotate 4
+          compress
+          delaycompress
+          missingok
+          notifempty
+          create 0640 root adm
+      }
+
+# Ubuntu's default secure_path ends with /snap/bin, which doesn't exist since
+# snapd is removed (CIS 5.4.2.5, every directory in root's PATH must exist).
+- name: "5.4.2.5 sudo secure_path without /snap/bin"
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/50-secure-path-ansible
+    owner: root
+    group: root
+    mode: "0440"
+    content: |
+      Defaults secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     validate: /usr/sbin/visudo -cf %s

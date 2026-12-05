@@ -14,6 +14,8 @@
 ## sudo configuration
 -w /etc/sudoers -p wa -k scope
 -w /etc/sudoers.d/ -p wa -k scope
+## sudo log file (sudoers logfile=), someone editing it is hiding their tracks
+-w /var/log/sudo.log -p wa -k sudo_log_file
 
 ## SSH server configuration
 -w /etc/ssh/sshd_config -p wa -k sshd
