@@ -51,5 +51,6 @@ LoginGraceTime 60
 AllowTcpForwarding no
 MaxStartups 10:30:60
 MaxSessions 4
+Banner /etc/issue.net
 # Only these accounts may log in over ssh (Tailscale SSH doesn't go through sshd)
 AllowUsers {{ ssh_allow_users | default(['ubuntu']) | join(' ') }}
