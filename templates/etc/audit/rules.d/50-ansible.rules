@@ -1,6 +1,6 @@
 ## {{ ansible_managed }}
 ##
-## Audit rules loosely based on CIS 6.3 (auditd). Kept to security-relevant changes
+## Audit rules loosely based on CIS 6.2.3 (auditd). Kept to security-relevant changes
 ## so the log stays readable. Rules are NOT made immutable (-e 2) so ansible can
 ## update them without a reboot.
 

@@ -1,6 +1,4 @@
 ---
-# TODO: CIS benchmark fixing once it's released for 24.04
-
 - name: Install Qemu Guest Agents
   ansible.builtin.package:
     name:
@@ -208,7 +206,7 @@
       - multipath-tools
       - udisks2
       - packagekit
-      # 2.3.4 telnet client (telnet is a transitional package for inetutils-telnet)
+      # 2.2.4 telnet client (telnet is a transitional package for inetutils-telnet)
       - telnet
       - inetutils-telnet
     state: absent
@@ -449,17 +447,13 @@
     mode: "0644"
 
 # CIS Hardening
+#
+# Task numbers are from the CIS Ubuntu Linux 24.04 LTS Benchmark v1.0.0.
+# Every image build scans against it with OpenSCAP and the SCAP Security
+# Guide cis_level1_server profile, see proxmox-images
+# scripts/provisioner-shell-local-cis.sh.
 
-# yamllint disable rule:line-length
-# inspec exec git@github.com:dev-sec/cis-dil-benchmark.git --target ssh://ubuntu@192.168.52.100 --sudo --reporter cli html:index.html -i ~/.ssh/id_ed25519
-# yamllint enable rule:line-length
-
-#   Ubuntu 24.04 Proxmox VM (Cloud Image) as of 1/2/25:
-#     Test Summary: 806 successful, 288 failures, 32 skipped
-#   Ubuntu 24.04 Raspberry Pi (UEFI + Arm Install):
-#     Test Summary:
-
-- name: "1.1.1.1 - 1.1.1.7"
+- name: "1.1.1.1 - 1.1.1.9 Disable unused filesystem kernel modules"
   ansible.builtin.copy:
     dest: /etc/modprobe.d/disabled-fs-ansible.conf
     owner: root
@@ -478,7 +472,7 @@
       install usb_storage /bin/true
       {% endif %}
 
-- name: "2.2.16"
+- name: "2.1.13 Mask rsync service"
   ansible.builtin.systemd_service:
     name: rsync
     enabled: false
@@ -486,7 +480,7 @@
 
 # Login banners. Plain copy (no ansible_managed header) since these are shown to
 # users. issue.net is the ssh pre-login banner (sshd_config Banner).
-- name: "1.7.1.4 - 1.7.1.6 Login banners"
+- name: "1.6.1, 1.6.3 Login banners"
   ansible.builtin.copy:
     dest: "{{ item }}"
     owner: root
@@ -498,7 +492,7 @@
     - /etc/motd
     - /etc/issue.net
 
-- name: "4.2.2.2 - 4.2.2.3 journald compression and persistent storage"
+- name: "6.1.2.3 - 6.1.2.4 journald compression and persistent storage"
   community.general.ini_file:
     path: /etc/systemd/journald.conf
     section: Journal
@@ -511,20 +505,20 @@
     - { option: "Storage", value: "persistent" }
   register: ansible_bootstrap_journald_config
 
-- name: "4.2.2 Restart journald if config changed" # noqa: no-handler
+- name: "6.1.2 Restart journald if config changed" # noqa: no-handler
   ansible.builtin.systemd_service:
     name: systemd-journald
     state: restarted
   when: ansible_bootstrap_journald_config.changed
 
-- name: "5.1.2 Permissions on /etc/crontab"
+- name: "2.4.1.2 Permissions on /etc/crontab"
   ansible.builtin.file:
     path: /etc/crontab
     owner: root
     group: root
     mode: "0600"
 
-- name: "5.1.3 - 5.1.7 Permissions on cron directories"
+- name: "2.4.1.3 - 2.4.1.7 Permissions on cron directories"
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
@@ -539,7 +533,7 @@
     - /etc/cron.d
 
 # Only root may use crontab/at. All cron jobs in our images are root's.
-- name: "5.1.8 Remove cron/at deny files"
+- name: "2.4.1.8, 2.4.2.1 Remove cron/at deny files"
   ansible.builtin.file:
     path: "{{ item }}"
     state: absent
@@ -547,7 +541,7 @@
     - /etc/cron.deny
     - /etc/at.deny
 
-- name: "5.1.8 Restrict cron/at to root"
+- name: "2.4.1.8, 2.4.2.1 Restrict cron/at to root"
   ansible.builtin.copy:
     dest: "{{ item }}"
     owner: root
@@ -561,7 +555,7 @@
 
 # Without a wheel group pam_wheel uses gid 0 (root), so only root can su. Admins
 # use sudo, nothing in the images uses su.
-- name: "5.6 Restrict su"
+- name: "5.2.7 Restrict su"
   ansible.builtin.lineinfile:
     path: /etc/pam.d/su
     # only the plain (commented) "auth required pam_wheel.so" line, not the
@@ -569,12 +563,12 @@
     regexp: '^#?\s*auth\s+required\s+pam_wheel\.so(\s+use_uid)?\s*$'
     line: "auth       required   pam_wheel.so use_uid"
 
-- name: "6.1.6 Check /etc/passwd-"
+- name: "7.1.2 Check /etc/passwd-"
   ansible.builtin.stat:
     path: /etc/passwd-
   register: ansible_bootstrap_passwd_backup
 
-- name: "6.1.6 Permissions on /etc/passwd-"
+- name: "7.1.2 Permissions on /etc/passwd-"
   ansible.builtin.file:
     path: /etc/passwd-
     owner: root
@@ -582,7 +576,7 @@
     mode: "0600"
   when: ansible_bootstrap_passwd_backup.stat.exists
 
-- name: "3.1.2"
+- name: "3.3.2 Disable sending ICMP redirects"
   ansible.posix.sysctl:
     name: "{{ item.name }}"
     value: "{{ item.value }}"
@@ -591,7 +585,7 @@
     - { name: "net.ipv4.conf.all.send_redirects", value: 0 }
     - { name: "net.ipv4.conf.default.send_redirects", value: 0 }
 
-- name: "3.2.1"
+- name: "3.3.8 Do not accept source routed packets"
   ansible.posix.sysctl:
     name: "{{ item.name }}"
     value: "{{ item.value }}"
@@ -602,7 +596,7 @@
     - { name: "net.ipv6.conf.all.accept_source_route", value: 0 }
     - { name: "net.ipv6.conf.default.accept_source_route", value: 0 }
 
-- name: "3.2.2"
+- name: "3.3.5 Do not accept ICMP redirects"
   ansible.posix.sysctl:
     name: "{{ item.name }}"
     value: "{{ item.value }}"
@@ -613,7 +607,7 @@
     - { name: "net.ipv6.conf.all.accept_redirects", value: 0 }
     - { name: "net.ipv6.conf.default.accept_redirects", value: 0 }
 
-- name: "3.2.3"
+- name: "3.3.6 Do not accept secure ICMP redirects"
   ansible.posix.sysctl:
     name: "{{ item.name }}"
     value: "{{ item.value }}"
@@ -622,7 +616,7 @@
     - { name: "net.ipv4.conf.all.secure_redirects", value: 0 }
     - { name: "net.ipv4.conf.default.secure_redirects", value: 0 }
 
-- name: "3.2.4"
+- name: "3.3.9 Log suspicious (martian) packets"
   ansible.posix.sysctl:
     name: "{{ item.name }}"
     value: "{{ item.value }}"
@@ -631,7 +625,7 @@
     - { name: "net.ipv4.conf.all.log_martians", value: 1 }
     - { name: "net.ipv4.conf.default.log_martians", value: 1 }
 
-- name: "3.2.7"
+- name: "3.3.7 Enable reverse path filtering"
   ansible.posix.sysctl:
     name: "{{ item.name }}"
     value: "{{ item.value }}"
@@ -641,7 +635,7 @@
     - { name: "net.ipv4.conf.default.rp_filter", value: 1 }
 
 # We like ipv6 RA so not setting this
-# - name: "3.2.9"
+# - name: "3.3.11 Do not accept IPv6 router advertisements"
 #   ansible.posix.sysctl:
 #     name: "{{ item.name }}"
 #     value: "{{ item.value }}"
@@ -650,7 +644,7 @@
 #     - {name: "net.ipv6.conf.all.accept_ra", value: 0}
 #     - {name: "net.ipv6.conf.default.accept_ra", value: 0}
 
-- name: "3.4.1 - 3.4.4"
+- name: "3.2.1 - 3.2.4 Disable unused network protocol kernel modules"
   ansible.builtin.copy:
     dest: /etc/modprobe.d/disabled-network-ansible.conf
     owner: root
@@ -698,7 +692,7 @@
     - { name: "kernel.apparmor_restrict_unprivileged_userns", value: 1 }
     - { name: "kernel.unprivileged_bpf_disabled", value: 1 }
 
-# Not CIS (except 1.5.x): kernel hardening sysctls. Several are Ubuntu defaults,
+# Not CIS (except 1.5.1 - 1.5.3): kernel hardening sysctls. Several are Ubuntu defaults,
 # set explicitly so they can't silently regress.
 # kexec_load_disabled is a one-way switch until reboot.
 - name: "Kernel hardening sysctls"
@@ -715,13 +709,13 @@
     - { name: "kernel.kexec_load_disabled", value: 1 }
     # constant blinding in the BPF JIT for all users
     - { name: "net.core.bpf_jit_harden", value: 2 }
-    # only ptrace your own descendants (Ubuntu default)
+    # only ptrace your own descendants (Ubuntu default) (1.5.2)
     - { name: "kernel.yama.ptrace_scope", value: 1 }
     # full ASLR (1.5.3)
     - { name: "kernel.randomize_va_space", value: 2 }
     - { name: "fs.protected_hardlinks", value: 1 }
     - { name: "fs.protected_symlinks", value: 1 }
-    # no core dumps from setuid programs (1.5.1)
+    # no core dumps from setuid programs (1.5.3)
     - { name: "fs.suid_dumpable", value: 0 }
 
 # Core dumps can contain secrets (vault, keystone, ...), disable them for login
@@ -773,7 +767,7 @@
     daemon_reexec: true
   when: ansible_bootstrap_systemd_core.changed
 
-- name: "5.2 SSH Server Configuration Template"
+- name: "5.1 SSH Server Configuration Template"
   ansible.builtin.template:
     src: etc/ssh/sshd_config
     dest: /etc/ssh/sshd_config
@@ -782,7 +776,7 @@
     validate: /usr/sbin/sshd -t -f %s
   register: ssh_server_config_5_2
 
-- name: "5.2 Restart SSH Server SSH"
+- name: "5.1 Restart SSH Server SSH"
   ansible.builtin.systemd:
     name: ssh
     state: restarted
@@ -790,10 +784,10 @@
 
 # Resetting ssh connection because we want to restart ssh
 # So we need to make sure we can still ssh
-- name: "5.2 Reset connection"
+- name: "5.1 Reset connection"
   ansible.builtin.meta: reset_connection
 
-- name: "5.2 Test SSH Connection"
+- name: "5.1 Test SSH Connection"
   ansible.builtin.command: "echo 'Hello World'"
   changed_when: false
 
@@ -801,7 +795,7 @@
 # inject input back into the user's terminal. It has no effect on non-interactive
 # sudo (e.g. consul-template's `sudo systemctl reload-or-restart ...`).
 # sudo already logs to auth.log, which fluentbit ships.
-- name: "5.3.2 sudo use_pty"
+- name: "5.2.2 sudo use_pty"
   ansible.builtin.copy:
     dest: /etc/sudoers.d/50-use-pty-ansible
     owner: root
