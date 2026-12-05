@@ -478,6 +478,42 @@
       install rds /bin/true
       install tipc /bin/true
 
+# Not CIS: unused protocols / filesystems / servers that an unprivileged user could
+# otherwise get auto-loaded (socket(), mount) and that regularly have kernel CVEs.
+# Keep nfs (client) loadable: glance and cinder mount NFS shares.
+# Do not add tun (tailscale) or openvswitch/geneve (OVN).
+- name: "Disable unused kernel modules"
+  ansible.builtin.copy:
+    dest: /etc/modprobe.d/disabled-extra-ansible.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      install smc /bin/true
+      install smc_diag /bin/true
+      install kcm /bin/true
+      install amt /bin/true
+      install ksmbd /bin/true
+      install cifs /bin/true
+      install ceph /bin/true
+      install rbd /bin/true
+      install nfsd /bin/true
+
+# Not CIS: Ubuntu 24.04 defaults, set explicitly so a package or later change can't
+# silently relax them. Most local kernel privilege escalations need unprivileged
+# user namespaces or unprivileged BPF.
+# unprivileged_bpf_disabled=1 is a one-way switch (can't be turned back on without a
+# reboot), 2 is the Ubuntu default that root can toggle.
+- name: "Restrict unprivileged user namespaces and BPF"
+  ansible.posix.sysctl:
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
+    reload: true
+    ignoreerrors: true
+  with_items:
+    - { name: "kernel.apparmor_restrict_unprivileged_userns", value: 1 }
+    - { name: "kernel.unprivileged_bpf_disabled", value: 1 }
+
 - name: "5.2 SSH Server Configuration Template"
   ansible.builtin.template:
     src: etc/ssh/sshd_config
