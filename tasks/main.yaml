@@ -6,6 +6,24 @@
     state: present
   when: ansible_virtualization_role == "guest" and ansible_virtualization_type == "kvm"
 
+# Allow-list the agent's commands so the hypervisor can't exec or touch files in the guest.
+- name: Place qemu-guest-agent config
+  ansible.builtin.template:
+    src: etc/qemu/qemu-ga.conf
+    dest: /etc/qemu/qemu-ga.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: ansible_bootstrap_qemu_ga_config
+  when: ansible_virtualization_role == "guest" and ansible_virtualization_type == "kvm"
+
+# The unit is bound to the virtio-serial device, so it only runs when the VM has the agent
+# enabled; try-restart restarts it only if it's running.
+- name: Restart qemu-guest-agent if config changed # noqa: no-handler command-instead-of-module
+  ansible.builtin.command: systemctl try-restart qemu-guest-agent.service
+  changed_when: true
+  when: ansible_bootstrap_qemu_ga_config.changed
+
 - name: Set timezone
   community.general.timezone:
     name: America/Chicago

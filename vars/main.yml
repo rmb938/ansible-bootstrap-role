@@ -1,2 +1,31 @@
 ---
 # vars file for bootstrap
+
+# qemu-guest-agent commands Proxmox may call (templates/etc/qemu/qemu-ga.conf).
+# Checked against qemu-server's agent code: guest-sync-delimited wraps every
+# call, guest-ping is the liveness check, fsfreeze-* run during backups,
+# guest-shutdown is used by shutdown/reboot. The rest is read-only info for the
+# UI and `qm agent`, plus fstrim.
+bootstrap_qemu_ga_allow_rpcs:
+  - guest-sync-delimited
+  - guest-ping
+  - guest-info
+  - guest-get-osinfo
+  - guest-get-host-name
+  - guest-network-get-interfaces
+  - guest-get-fsinfo
+  - guest-get-disks
+  - guest-get-time
+  - guest-get-timezone
+  - guest-get-users
+  - guest-get-vcpus
+  - guest-get-load
+  - guest-get-cpustats
+  - guest-get-diskstats
+  - guest-get-memory-blocks
+  - guest-get-memory-block-info
+  - guest-fsfreeze-status
+  - guest-fsfreeze-freeze
+  - guest-fsfreeze-thaw
+  - guest-fstrim
+  - guest-shutdown
