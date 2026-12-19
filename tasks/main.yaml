@@ -940,6 +940,17 @@
   loop_control:
     label: "{{ item.path }}"
 
+# sshd -t (the validate below) needs the privilege separation dir, which
+# ssh.service only creates when it starts. With socket activation and only
+# Tailscale SSH in use (e.g. the step-ca Pi), sshd may not have run since boot.
+- name: "5.1 sshd privilege separation directory"
+  ansible.builtin.file:
+    path: /run/sshd
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: "5.1 SSH Server Configuration Template"
   ansible.builtin.template:
     src: etc/ssh/sshd_config
