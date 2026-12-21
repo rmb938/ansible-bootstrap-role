@@ -291,6 +291,16 @@
       - prometheus-node-exporter
     state: present
 
+# openipmi comes in via node exporter's Recommends (ipmitool -> openipmi). Its
+# LSB init script fails on hosts without IPMI hardware (every VM), leaving a
+# failed unit at boot. Keep the package (ipmitool stays usable); just don't
+# start it at boot. Disabled, not masked, so a host with a BMC can still
+# `systemctl start openipmi`.
+- name: Disable openipmi
+  ansible.builtin.systemd_service:
+    name: openipmi
+    enabled: false
+
 # TODO: place override for node exporter
 # ConditionPathExists=!/var/tmp/packer
 
