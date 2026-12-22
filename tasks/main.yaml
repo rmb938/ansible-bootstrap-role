@@ -690,6 +690,38 @@
   loop_control:
     label: "{{ item.path }}"
 
+# sysstat starts a new /var/log/sysstat/saDD (and sarDD) file every day, after the
+# one-time chmod below, with the default umask (0644). Make its units create them 0640.
+- name: "6.1.4.1 Create sysstat systemd override folders"
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  with_items: &ansible_bootstrap_sysstat_units
+    - sysstat
+    - sysstat-collect
+    - sysstat-summary
+
+- name: "6.1.4.1 sysstat units create log files 0640"
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item }}.service.d/50-umask.conf"
+    content: |
+      # {{ ansible_managed }}
+      [Service]
+      UMask=0027
+    owner: root
+    group: root
+    mode: "0644"
+  with_items: *ansible_bootstrap_sysstat_units
+  register: ansible_bootstrap_sysstat_umask
+
+- name: "6.1.4.1 Reload systemd for the sysstat overrides" # noqa: no-handler
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: ansible_bootstrap_sysstat_umask.changed
+
 # Log files no more than 0640. wtmp/btmp/lastlog are left alone (CIS excludes
 # them, `last`/`lastlog` need them group readable).
 - name: "6.1.4.1 Permissions on log files"
