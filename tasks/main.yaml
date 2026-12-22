@@ -1,4 +1,18 @@
 ---
+# Where this host runs, like its hostname <app>.<cloud_region>.<cloud_provider>.rmb938.me
+# (e.g. us-homelab1 / hl). fluent-bit puts them in cloud.region / cloud.provider and in
+# its data stream name. No defaults: a host in another cloud must never ship as homelab.
+- name: Check cloud_provider and cloud_region
+  ansible.builtin.assert:
+    that:
+      - cloud_provider is defined
+      - cloud_provider is match('^[a-z0-9-]+$')
+      - cloud_region is defined
+      - cloud_region is match('^[a-z0-9-]+$')
+    fail_msg: >-
+      Set cloud_provider and cloud_region (lowercase letters, digits, -), e.g. hl and
+      us-homelab1.
+
 - name: Check if already apt upgraded
   ansible.builtin.stat:
     path: /ansible_bootstrap_apt_upgrade
@@ -445,6 +459,7 @@
     - 00_hostname.conf
     - 01_systemd.conf
     - 02_system-files.conf
+    - 03_cloud.conf
   register: fluentbit_filters
 
 - name: Create fluentbit parsers directory
