@@ -705,12 +705,9 @@
     - sysstat-summary
 
 - name: "6.1.4.1 sysstat units create log files 0640"
-  ansible.builtin.copy:
+  ansible.builtin.template:
+    src: etc/systemd/system/sysstat-umask.conf
     dest: "/etc/systemd/system/{{ item }}.service.d/50-umask.conf"
-    content: |
-      # {{ ansible_managed }}
-      [Service]
-      UMask=0027
     owner: root
     group: root
     mode: "0644"
