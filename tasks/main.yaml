@@ -1,4 +1,24 @@
 ---
+- name: Check if already apt upgraded
+  ansible.builtin.stat:
+    path: /ansible_bootstrap_apt_upgrade
+  register: ansible_bootstrap_apt_upgrade
+
+# On first boot cloud-init and the apt-daily timers (Persistent=true, so they fire
+# right away on a fresh clone) can be upgrading packages at the same time. Wait for
+# them before any apt task below, so none of them races them for the apt/dpkg lock.
+- name: Wait for cloud-init and apt-daily jobs to finish
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if command -v cloud-init >/dev/null; then
+      cloud-init status --wait >/dev/null || [ $? -eq 2 ] # 2 = done with recoverable errors
+    fi
+    systemd-run --property="After=apt-daily.service apt-daily-upgrade.service" --wait /bin/true
+  args:
+    executable: /bin/bash
+  changed_when: false
+  when: not ansible_bootstrap_apt_upgrade.stat.exists
+
 - name: Install Qemu Guest Agents
   ansible.builtin.package:
     name:
@@ -67,26 +87,6 @@
 - name: Enable NTP synchronization
   ansible.builtin.command: timedatectl set-ntp true
   changed_when: false
-
-- name: Check if already apt upgraded
-  stat:
-    path: /ansible_bootstrap_apt_upgrade
-  register: ansible_bootstrap_apt_upgrade
-
-# On first boot cloud-init and the apt-daily timers (Persistent=true, so they fire
-# right away on a fresh clone) can be upgrading packages at the same time. Wait for
-# them so the upgrade below isn't racing them for the dpkg lock.
-- name: Wait for cloud-init and apt-daily jobs to finish
-  ansible.builtin.shell: |
-    set -euo pipefail
-    if command -v cloud-init >/dev/null; then
-      cloud-init status --wait >/dev/null || [ $? -eq 2 ] # 2 = done with recoverable errors
-    fi
-    systemd-run --property="After=apt-daily.service apt-daily-upgrade.service" --wait /bin/true
-  args:
-    executable: /bin/bash
-  changed_when: false
-  when: not ansible_bootstrap_apt_upgrade.stat.exists
 
 - name: Upgrade all packages
   ansible.builtin.apt:
