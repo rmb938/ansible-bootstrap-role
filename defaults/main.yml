@@ -6,3 +6,11 @@ step_ca_fingerprint: ""
 ntp_servers:
   - pfsense.rmb938.me
   - 192.168.20.254
+
+# node_exporter from the upstream release, not Ubuntu's deb (built with an old Go).
+# Bump version and both checksums together, from the release's sha256sums.txt:
+# https://github.com/prometheus/node_exporter/releases
+bootstrap_node_exporter_version: "1.13.1"
+bootstrap_node_exporter_sha256:
+  amd64: 5c00c5234f1ee45900b25539a5a0ab82146a098c15c16a4ec3bc855b597a6477
+  arm64: 96d82b3b261803f89815b325601cbbc58f49cd8265617bfde1527211934bdd48

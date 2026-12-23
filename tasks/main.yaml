@@ -299,34 +299,97 @@
   changed_when: false
   when: download_homelab_root.changed
 
-- name: Install Prometheus Node Exporter
-  ansible.builtin.package:
+# node_exporter comes from the upstream release (see defaults). Hosts that had
+# Ubuntu's deb (and its Recommends: the textfile collectors, ipmitool, openipmi,
+# smartmontools, ...) lose them here. Runs before our unit file is placed, since
+# the deb's removal stops the unit of the same name.
+- name: Remove Ubuntu's Prometheus Node Exporter
+  ansible.builtin.apt:
     name:
       - prometheus-node-exporter
-    state: present
+      - prometheus-node-exporter-collectors
+    state: absent
+    purge: true
+    autoremove: true
 
-# openipmi comes in via node exporter's Recommends (ipmitool -> openipmi). Its
-# LSB init script fails on hosts without IPMI hardware (every VM), leaving a
-# failed unit at boot. Keep the package (ipmitool stays usable); just don't
-# start it at boot. Disabled, not masked, so a host with a BMC can still
-# `systemctl start openipmi`.
-- name: Disable openipmi
-  ansible.builtin.systemd_service:
-    name: openipmi
-    enabled: false
+- name: Create node-exporter group
+  ansible.builtin.group:
+    name: node-exporter
+    system: true
+
+- name: Create node-exporter user
+  ansible.builtin.user:
+    name: node-exporter
+    group: node-exporter
+    system: true
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
+
+- name: Create node_exporter release directory
+  ansible.builtin.file:
+    path: "/usr/local/lib/node_exporter/{{ bootstrap_node_exporter_release }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Download node_exporter
+  ansible.builtin.get_url:
+    url: "https://github.com/prometheus/node_exporter/releases/download/v{{ bootstrap_node_exporter_version }}/{{ bootstrap_node_exporter_release }}.tar.gz"
+    dest: "/usr/local/lib/node_exporter/{{ bootstrap_node_exporter_release }}.tar.gz"
+    checksum: "sha256:{{ bootstrap_node_exporter_sha256[bootstrap_node_exporter_arch] }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+# --no-same-owner: the tarball's files belong to uid 1001, which doesn't exist here.
+- name: Extract node_exporter
+  ansible.builtin.unarchive:
+    src: "/usr/local/lib/node_exporter/{{ bootstrap_node_exporter_release }}.tar.gz"
+    dest: /usr/local/lib/node_exporter
+    remote_src: true
+    creates: "/usr/local/lib/node_exporter/{{ bootstrap_node_exporter_release }}/node_exporter"
+    extra_opts:
+      - --no-same-owner
+  register: ansible_bootstrap_node_exporter_extract
+
+- name: Link node_exporter binary
+  ansible.builtin.file:
+    src: "/usr/local/lib/node_exporter/{{ bootstrap_node_exporter_release }}/node_exporter"
+    dest: /usr/local/bin/node_exporter
+    state: link
+  register: ansible_bootstrap_node_exporter_link
+
+- name: Place Prometheus Node Exporter unit
+  ansible.builtin.template:
+    src: etc/systemd/system/prometheus-node-exporter.service
+    dest: /etc/systemd/system/prometheus-node-exporter.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: ansible_bootstrap_node_exporter_unit
 
 # TODO: place override for node exporter
 # ConditionPathExists=!/var/tmp/packer
 
-# - name: Reload SystemD
-#   ansible.builtin.systemd:
-#     daemon_reload: true
-
 - name: Start and Enable Prometheus Node Exporter
-  ansible.builtin.systemd:
-    service: prometheus-node-exporter
+  ansible.builtin.systemd_service:
+    name: prometheus-node-exporter
     state: started
     enabled: true
+    daemon_reload: "{{ ansible_bootstrap_node_exporter_unit.changed }}"
+  register: ansible_bootstrap_node_exporter_started
+
+- name: Restart Prometheus Node Exporter if it changed # noqa: no-handler
+  ansible.builtin.systemd_service:
+    name: prometheus-node-exporter
+    state: restarted
+  when: >-
+    not ansible_bootstrap_node_exporter_started.changed
+    and (ansible_bootstrap_node_exporter_extract.changed
+         or ansible_bootstrap_node_exporter_link.changed
+         or ansible_bootstrap_node_exporter_unit.changed)
 
 # auditd records security-relevant changes (identity files, sudo, sshd config,
 # module loads, ...). The log is shipped by fluentbit below.
