@@ -1,6 +1,10 @@
 ---
 # vars file for bootstrap
 
+# node_exporter release name for this host's CPU (the step-ca Pi is arm64).
+bootstrap_node_exporter_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_architecture] }}"
+bootstrap_node_exporter_release: "node_exporter-{{ bootstrap_node_exporter_version }}.linux-{{ bootstrap_node_exporter_arch }}"
+
 # qemu-guest-agent commands Proxmox may call (templates/etc/qemu/qemu-ga.conf).
 # Checked against qemu-server's agent code: guest-sync-delimited wraps every
 # call, guest-ping is the liveness check, fsfreeze-* run during backups,

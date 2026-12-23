@@ -1,0 +1,29 @@
+# {{ ansible_managed }}
+# Upstream node_exporter. The unit keeps the name of Ubuntu's old deb, so the Consul
+# service and fluent-bit's service.name stay the same.
+
+[Unit]
+Description=Prometheus exporter for machine metrics
+Documentation=https://github.com/prometheus/node_exporter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=node-exporter
+Group=node-exporter
+ExecStart=/usr/local/bin/node_exporter
+Restart=always
+RestartSec=1
+
+# Sandboxing, as in prometheus-community's node_exporter role. Read-only views keep
+# /proc, /sys and every mount readable for the collectors.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
