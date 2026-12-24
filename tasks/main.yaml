@@ -218,6 +218,36 @@
     enabled: true
   when: unattended_upgrades_50.changed
 
+# unattended-upgrades creates /var/log/unattended-upgrades/*.log with the service
+# umask (0022, so 0644 files), after the one-time /var/log chmod below. It never
+# calls umask itself, so a systemd UMask= applies (the -shutdown log comes from
+# unattended-upgrades.service, the others from apt-daily-upgrade.service).
+- name: "6.1.4.1 Create unattended-upgrades systemd override folders"
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  with_items: &ansible_bootstrap_uu_units
+    - apt-daily-upgrade
+    - unattended-upgrades
+
+- name: "6.1.4.1 unattended-upgrades units create log files 0640"
+  ansible.builtin.template:
+    src: etc/systemd/system/unattended-upgrades-umask.conf
+    dest: "/etc/systemd/system/{{ item }}.service.d/50-umask.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  with_items: *ansible_bootstrap_uu_units
+  register: ansible_bootstrap_uu_umask
+
+- name: "6.1.4.1 Reload systemd for the unattended-upgrades overrides" # noqa: no-handler
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: ansible_bootstrap_uu_umask.changed
+
 - name: Install tools
   ansible.builtin.package:
     name:
