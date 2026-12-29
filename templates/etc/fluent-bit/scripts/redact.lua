@@ -50,6 +50,29 @@ function sudo_command_trim(tag, timestamp, record)
   return 2, timestamp, record
 end
 
+-- journald's _CMDLINE: the logging process's command line. Kept whole for system services (their
+-- arguments come from unit files). Trimmed to the program for processes people start: anything
+-- in a login session (SSH, Tailscale SSH, Ansible; user-<uid>.slice / session-*.scope), and
+-- sudo/su wherever they run.
+local session_comm = { sudo = true, su = true }
+
+function session_cmdline_trim(tag, timestamp, record)
+  local cmdline = record._CMDLINE
+  if type(cmdline) ~= "string" then
+    return 0, timestamp, record
+  end
+  local slice = record._SYSTEMD_SLICE
+  local unit = record._SYSTEMD_UNIT
+  local in_session = (type(slice) == "string" and slice:sub(1, 5) == "user-")
+    or (type(unit) == "string" and unit:match("^session%-.+%.scope$") ~= nil)
+    or session_comm[record._COMM] == true
+  if not in_session then
+    return 0, timestamp, record
+  end
+  record._CMDLINE = cmdline:match("^%S*")
+  return 2, timestamp, record
+end
+
 -- audit.log, sudo's own record:
 --   type=USER_CMD msg=audit(...): ... msg='cwd="/home/user" cmd=<HEX> exe="/usr/bin/sudo" ...'
 -- cmd= is the argv joined by spaces: hex when it has a space (any argument) or other special
