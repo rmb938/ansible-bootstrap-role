@@ -50,23 +50,49 @@ function sudo_command_trim(tag, timestamp, record)
   return 2, timestamp, record
 end
 
--- journald's _CMDLINE: the logging process's command line. Kept whole for system services (their
--- arguments come from unit files). Trimmed to the program for processes people start: anything
--- in a login session (SSH, Tailscale SSH, Ansible; user-<uid>.slice / session-*.scope), and
--- sudo/su wherever they run.
-local session_comm = { sudo = true, su = true }
+-- journald's _CMDLINE: the logging process's command line. Kept whole for system services from
+-- unit files (their arguments are config). Trimmed to the program for anything a user can run or
+-- trigger. All the fields used are trusted ones journald adds itself:
+local user_comm = { sudo = true, su = true, pkexec = true, run0 = true }
+local user_units = { ["cron.service"] = true, ["atd.service"] = true }
+
+local function user_triggered(record)
+  -- A login UID: set at login (SSH, Tailscale SSH, Ansible) and by cron's pam_loginuid, kept across
+  -- sudo/su and by every child. journald only adds the field when it is set.
+  if record._AUDIT_LOGINUID ~= nil then
+    return true
+  end
+  -- Login sessions and user units (systemd --user), in case the login UID is missing.
+  local slice = record._SYSTEMD_SLICE
+  if type(slice) == "string" and slice:sub(1, 5) == "user-" then
+    return true
+  end
+  if user_comm[record._COMM] then
+    return true
+  end
+  local unit = record._SYSTEMD_UNIT
+  if type(unit) ~= "string" then
+    return false
+  end
+  -- Jobs from crontabs and `at`; systemd-run/run0 units (run-*), and transient units with any other
+  -- name (`systemd-run --unit=NAME`) while they exist. PID 1 starts those, so they have no login UID.
+  if user_units[unit] or unit:match("^session%-.+%.scope$") or unit:match("^run%-") then
+    return true
+  end
+  -- Unit name characters only (systemd escapes others as \xNN), so no `/` reaches the path.
+  if unit:match("^[%w:_.@\\%-]+$") then
+    local f = io.open("/run/systemd/transient/" .. unit, "r")
+    if f then
+      f:close()
+      return true
+    end
+  end
+  return false
+end
 
 function session_cmdline_trim(tag, timestamp, record)
   local cmdline = record._CMDLINE
-  if type(cmdline) ~= "string" then
-    return 0, timestamp, record
-  end
-  local slice = record._SYSTEMD_SLICE
-  local unit = record._SYSTEMD_UNIT
-  local in_session = (type(slice) == "string" and slice:sub(1, 5) == "user-")
-    or (type(unit) == "string" and unit:match("^session%-.+%.scope$") ~= nil)
-    or session_comm[record._COMM] == true
-  if not in_session then
+  if type(cmdline) ~= "string" or not user_triggered(record) then
     return 0, timestamp, record
   end
   record._CMDLINE = cmdline:match("^%S*")
