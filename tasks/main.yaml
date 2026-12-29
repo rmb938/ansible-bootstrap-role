@@ -527,11 +527,43 @@
     group: root
   with_items:
     - 00_audit-log.conf
-    - 00_auth-log.conf
-    - 00_kern-log.conf
     - 00_systemd.conf
     - 00_unattended-upgrades-log.conf
   register: fluentbit_inputs
+
+# auth.log and kern.log duplicated what the systemd input already ships from journald,
+# and auth.log carried sudo's full command line. Removed from existing hosts, with their
+# tail state. Their parser stays (unused): it keeps /etc/fluent-bit-parsers.d/*.conf
+# matching at least one file.
+- name: Remove old fluentbit inputs
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  with_items:
+    - /etc/fluent-bit-inputs.d/00_auth-log.conf
+    - /etc/fluent-bit-inputs.d/00_kern-log.conf
+    - /var/lib/fluent-bit/tail-auth-state.db
+    - /var/lib/fluent-bit/tail-kern-state.db
+  register: fluentbit_old_inputs
+
+- name: Create fluentbit scripts directory
+  ansible.builtin.file:
+    path: /etc/fluent-bit/scripts/
+    state: directory
+    mode: "0755"
+    owner: root
+    group: root
+
+- name: Configure fluentbit scripts
+  ansible.builtin.template:
+    src: etc/fluent-bit/scripts/{{ item }}
+    dest: /etc/fluent-bit/scripts/{{ item }}
+    mode: "0644"
+    owner: root
+    group: root
+  with_items:
+    - redact.lua
+  register: fluentbit_scripts
 
 - name: Create fluentbit filters directory
   ansible.builtin.file:
@@ -604,6 +636,8 @@
     fluentbit_config.changed or
     fluentbit_base_parsers.changed or
     fluentbit_inputs.changed or
+    fluentbit_old_inputs.changed or
+    fluentbit_scripts.changed or
     fluentbit_filters.changed or
     fluentbit_parsers.changed
     )
@@ -670,7 +704,7 @@
     - /etc/issue.net
 
 # ForwardToSyslog is the default, set explicitly (CIS 6.1.3.3): rsyslog writes
-# auth.log and kern.log from it, which fluent-bit ships.
+# auth.log and kern.log from it. fluent-bit ships journald itself, not those files.
 - name: "6.1.2.3 - 6.1.2.4, 6.1.3.3 journald compression, storage and syslog"
   community.general.ini_file:
     path: /etc/systemd/journald.conf
@@ -1111,7 +1145,7 @@
 # use_pty runs commands started from a terminal in a separate pty so they can't
 # inject input back into the user's terminal. It has no effect on non-interactive
 # sudo (e.g. consul-template's `sudo systemctl reload-or-restart ...`).
-# sudo already logs to auth.log, which fluentbit ships.
+# sudo already logs to journald, which fluentbit ships (command trimmed to the program).
 - name: "5.2.2 sudo use_pty"
   ansible.builtin.copy:
     dest: /etc/sudoers.d/50-use-pty-ansible
@@ -1122,7 +1156,7 @@
       Defaults use_pty
     validate: /usr/sbin/visudo -cf %s
 
-# A dedicated sudo log as well as auth.log.
+# A dedicated sudo log as well as auth.log. Not shipped: it has the full command lines.
 - name: "5.2.3 sudo log file"
   ansible.builtin.copy:
     dest: /etc/sudoers.d/50-logfile-ansible
