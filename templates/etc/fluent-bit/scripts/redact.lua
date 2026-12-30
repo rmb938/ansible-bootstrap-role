@@ -311,3 +311,201 @@ function audit_user_cmd_trim(tag, timestamp, record)
   record.message = new
   return 2, timestamp, record
 end
+
+-- audit.log lines → one doc per record, with the field names of Elastic's auditd integration
+-- (packages/auditd 3.27.1, data_stream/log/elasticsearch/ingest_pipeline/{raw,default}.yml):
+-- every key=value under auditd.log, plus a small ECS core. `message` keeps the whole line.
+-- Records of one event share auditd.log.sequence; they aren't merged (each line stands alone).
+
+-- Keys whose value the kernel or libaudit hex-encodes when it holds special characters
+-- (Elastic's possibleHexKeys).
+local audit_hex_keys = {}
+for _, k in ipairs({ "exe", "cmd", "data", "path", "comm", "file", "name", "watch", "cwd", "acct",
+  "dir", "vm", "old-chardev", "new-chardev", "old-disk", "new-disk", "old-fs", "new-fs", "old-net",
+  "new-net", "device", "cgroup", "apparmor", "operation", "denied_mask", "info", "profile",
+  "requested_mask", "old-rng", "new-rng", "ocomm", "grp", "new_group", "invalid_context", "sw",
+  "root_dir", "proctitle" }) do
+  audit_hex_keys[k] = true
+end
+
+local audit_bool_keys = { success = true, key_enforce = true }
+
+-- Elastic's convert processors (to long).
+local audit_long_keys = { sequence = true, lport = true, rport = true, entries = true,
+  dst_prefixlen = true, ksize = true, size = true, src_prefixlen = true }
+
+local audit_renames = { ["old-auid"] = "old_auid", ["old-ses"] = "old_ses" }
+
+-- Control characters as ^X, like Elastic (NUL → ^@, DEL → ^?).
+local function caret(s)
+  return (s:gsub("[%z\1-\31\127]", function(c)
+    local b = c:byte()
+    return "^" .. string.char(b == 127 and 63 or b + 64)
+  end))
+end
+
+local function audit_value(key, value, quoted)
+  if value == "?" or value == "(null)" or value == "" then
+    return nil
+  end
+  -- An untrusted string is either quoted or hex; hex only when it needed encoding, so a hex-looking
+  -- value whose decoding wouldn't have needed it is left as it is.
+  if not quoted and audit_hex_keys[key] and #value % 2 == 0 and value:match("^%x+$") then
+    local decoded = hex_decode(value)
+    if needs_encoding(decoded) then
+      value = caret(decoded)
+    end
+  end
+  if audit_bool_keys[key] then
+    local v = value:lower()
+    return v == "yes" or v == "true" or v == "1"
+  end
+  if audit_long_keys[key] then
+    return tonumber(value) or value
+  end
+  if key == "arch" and value == "c000003e" then
+    return "x86_64"
+  end
+  return value
+end
+
+local function audit_add(out, key, value)
+  key = audit_renames[key] or key
+  local old = out[key]
+  if old == nil then
+    out[key] = value
+  elseif type(old) == "table" then
+    table.insert(old, value)
+  else
+    out[key] = { old, value }
+  end
+end
+
+-- key=value pairs, values bare, "double-quoted", 'single-quoted' (msg='...' of userspace records:
+-- its pairs are read into the same table) or { ... } (ENRICHED SADDR={ ... }, likewise). Anything
+-- else (`avc:`, `denied`, `user`) is skipped.
+local function audit_kv(s, out)
+  local i, n = 1, #s
+  while true do
+    i = s:find("%S", i)
+    if i == nil then
+      return
+    end
+    local _, ke, key = s:find("^([%w_%-]+%[?%d*%]?)=", i)
+    if key == nil then
+      i = s:find("%s", i) or n + 1
+    else
+      local pos = ke + 1
+      local c = s:sub(pos, pos)
+      local close = { ["'"] = "'", ['"'] = '"', ["{"] = "}" }
+      if close[c] then
+        local stop = s:find(close[c], pos + 1, true) or n + 1
+        local inner = s:sub(pos + 1, stop - 1)
+        if c == "{" then
+          out.original_field = key:lower()
+          audit_kv(inner, out)
+        elseif c == "'" and key == "msg" then
+          audit_kv(inner, out)
+        else
+          local v = audit_value(key, inner, true)
+          if v ~= nil then
+            audit_add(out, key, v)
+          end
+        end
+        i = stop + 1
+      else
+        local raw = s:match("^%S*", pos)
+        local v = audit_value(key, raw, false)
+        if v ~= nil then
+          audit_add(out, key, v)
+        end
+        i = pos + #raw
+      end
+    end
+  end
+end
+
+-- Removes `key` from `log` and returns its value.
+local function audit_take(log, key)
+  local v = log[key]
+  log[key] = nil
+  return v
+end
+
+-- ENRICHED names, skipping the placeholders.
+local function audit_name(v)
+  if v == "unset" or v == "?" then
+    return nil
+  end
+  return v
+end
+
+-- Sets only the non-nil values; returns nil for an empty table, so no `{}` reaches ES (it would be
+-- packed as an empty array).
+local function compact(t)
+  local out = nil
+  for k, v in pairs(t) do
+    if v ~= nil then
+      out = out or {}
+      out[k] = v
+    end
+  end
+  return out
+end
+
+local function audit_outcome(res)
+  if res == nil then
+    return nil
+  end
+  if res == "1" or res == "success" then
+    return "success"
+  end
+  if res == "0" or res == "failed" then
+    return "failure"
+  end
+  return "unknown"
+end
+
+function audit_parse(tag, timestamp, record)
+  local msg = record.message
+  if type(msg) ~= "string" then
+    return 0, timestamp, record
+  end
+  local node, body = msg:match("^node=(%S+) (.*)$")
+  body = body or msg
+  local rtype, epoch, seq, rest = body:match("^type=(%S+) msg=audit%((%d+%.?%d*):(%d+)%):%s*(.*)$")
+  if rtype == nil then
+    return 0, timestamp, record
+  end
+  -- ENRICHED: the resolved names follow a \x1d (never inside a value: both encode control chars).
+  local log = {}
+  audit_kv(rest:gsub("\29", " "), log)
+  log.record_type = rtype
+  log.sequence = tonumber(seq)
+  log.node = node
+
+  local uid, auid = audit_take(log, "uid"), audit_take(log, "auid")
+  local user = compact({ id = uid, name = audit_name(log.UID) })
+  local audit_user = compact({ id = auid, name = audit_name(log.AUID) })
+  if audit_user then
+    user = user or {}
+    user.audit = audit_user
+  end
+  local pid, ppid = audit_take(log, "pid"), audit_take(log, "ppid")
+  local parent = compact({ pid = tonumber(ppid) or ppid })
+  local process = compact({
+    pid = tonumber(pid) or pid,
+    parent = parent,
+    executable = audit_take(log, "exe"),
+    name = audit_take(log, "comm"),
+  })
+  local outcome = audit_outcome(log.res) or audit_outcome(log.result)
+
+  record.auditd = { log = log }
+  record.user = user
+  record.process = process
+  if outcome then
+    record.event = { outcome = outcome }
+  end
+  return 1, tonumber(epoch) or timestamp, record
+end
