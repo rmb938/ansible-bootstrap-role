@@ -422,6 +422,56 @@ local function put_path(t, path, value)
   t[keys[#keys]] = value
 end
 
+-- sudo's log line (already trimmed by sudo_command_trim), parsed like Elastic's system.auth
+-- pipeline (integrations packages/system/data_stream/auth/elasticsearch/ingest_pipeline/
+-- message.yml): `%8s : [error ;] [HOST= ;] [TTY= ;] [CHROOT= ;] PWD= ; USER= ; [GROUP= ;] [TSID= ;]
+-- [ENV= ;] COMMAND=` → user.name (who ran sudo), system.auth.sudo.<key in lower case> (USER = the
+-- target user), system.auth.sudo.error for the free text before the keys (e.g. `3 incorrect
+-- password attempts`). EXIT=/SIGNAL= never get here (the trim drops everything after the program).
+-- A segment that isn't `KEY=` continues the value before it (a value can hold ` ; `). The message
+-- gets the `sudo: ` prefix auth.log had and loses sudo's padding of the user name. Lines that
+-- aren't a command line (pam_unix, ...) are left alone.
+local SUDO_KEYS = {
+  HOST = true, TTY = true, CHROOT = true, PWD = true, USER = true, GROUP = true, TSID = true,
+  ENV = true, COMMAND = true,
+}
+
+local function sudo_fields(out, msg)
+  local user, rest = msg:match("^%s*(%S+) : (.*)$")
+  if user == nil then
+    return
+  end
+  local fields, last, error_text = {}, nil, nil
+  for segment in (rest .. " ; "):gmatch("(.-) ; ") do
+    local key, value = segment:match("^(%u+)=(.*)$")
+    if key ~= nil and SUDO_KEYS[key] and fields[key] == nil then
+      fields[key] = value
+      last = key
+    elseif last ~= nil then
+      fields[last] = fields[last] .. " ; " .. segment
+    elseif error_text == nil then
+      error_text = segment
+    else
+      error_text = error_text .. " ; " .. segment
+    end
+  end
+  if fields.COMMAND == nil and fields.PWD == nil then
+    return
+  end
+  put_path(out, "user.name", user)
+  for key, value in pairs(fields) do
+    put_path(out, "system.auth.sudo." .. key:lower(), value)
+  end
+  if error_text ~= nil then
+    put_path(out, "system.auth.sudo.error", error_text)
+  end
+  if fields.COMMAND ~= nil then
+    put_path(out, "event.category", { "process" })
+    put_path(out, "event.type", { "start" })
+  end
+  out.message = "sudo: " .. msg:gsub("^%s+", "")
+end
+
 -- service.name: the unit, else the syslog identifier (processes outside a unit), else `kernel` for
 -- kernel messages (no unit; boot alone writes ~1000).
 function journald_ecs(tag, timestamp, record)
@@ -453,6 +503,9 @@ function journald_ecs(tag, timestamp, record)
   local level = SYSLOG_LEVELS[tonumber(record.PRIORITY)]
   if level then
     put_path(out, "log.level", level)
+  end
+  if record.SYSLOG_IDENTIFIER == "sudo" and type(record.MESSAGE) == "string" then
+    sudo_fields(out, record.MESSAGE)
   end
   return 2, timestamp, out
 end
