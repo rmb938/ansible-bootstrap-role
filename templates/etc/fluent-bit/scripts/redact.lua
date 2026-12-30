@@ -2,7 +2,8 @@
 --
 -- Keep command arguments (which can hold passwords and tokens) out of the shipped logs: only the
 -- program is kept. Best effort. The record formats are from sudo's lib/eventlog/eventlog.c and
--- libaudit's audit_log_user_command().
+-- libaudit's audit_log_user_command(). The one exception is the audit EXECVE records, which go to
+-- their own data stream with the arguments redacted (see execve_args / redact_args).
 
 -- Same test as libaudit's audit_value_needs_encoding(): `"`, control characters, space and
 -- anything outside printable ASCII.
@@ -382,7 +383,16 @@ local function caret(s)
   end))
 end
 
-local function audit_value(key, value, quoted)
+local function audit_value(key, value, quoted, execve)
+  -- EXECVE arguments (aN=, and aN_len= / aN[i]= for long ones) are taken as they are, empty and "?"
+  -- included, so execve_args sees every one. An unquoted aN is always hex (kernel/auditsc.c).
+  -- (SYSCALL's a0..a3 are register values in hex: left as they are, below.)
+  if execve and key:match("^a%d") then
+    if not quoted and key:match("^a%d+$") and #value % 2 == 0 and value:match("^%x+$") then
+      return hex_decode(value)
+    end
+    return value
+  end
   if value == "?" or value == "(null)" or value == "" then
     return nil
   end
@@ -421,8 +431,8 @@ end
 
 -- key=value pairs, values bare, "double-quoted", 'single-quoted' (msg='...' of userspace records:
 -- its pairs are read into the same table) or { ... } (ENRICHED SADDR={ ... }, likewise). Anything
--- else (`avc:`, `denied`, `user`) is skipped.
-local function audit_kv(s, out)
+-- else (`avc:`, `denied`, `user`) is skipped. `execve`: the line is an EXECVE record.
+local function audit_kv(s, out, execve)
   local i, n = 1, #s
   while true do
     i = s:find("%S", i)
@@ -441,11 +451,11 @@ local function audit_kv(s, out)
         local inner = s:sub(pos + 1, stop - 1)
         if c == "{" then
           out.original_field = key:lower()
-          audit_kv(inner, out)
+          audit_kv(inner, out, execve)
         elseif c == "'" and key == "msg" then
-          audit_kv(inner, out)
+          audit_kv(inner, out, execve)
         else
-          local v = audit_value(key, inner, true)
+          local v = audit_value(key, inner, true, execve)
           if v ~= nil then
             audit_add(out, key, v)
           end
@@ -453,7 +463,7 @@ local function audit_kv(s, out)
         i = stop + 1
       else
         local raw = s:match("^%S*", pos)
-        local v = audit_value(key, raw, false)
+        local v = audit_value(key, raw, false, execve)
         if v ~= nil then
           audit_add(out, key, v)
         end
@@ -504,6 +514,157 @@ local function audit_outcome(res)
   return "unknown"
 end
 
+-- EXECVE arguments → process.args, redacted. Best effort: a secret in a form not listed here (e.g.
+-- `mysql -pfoo`) still ships, to the commands stream only.
+local REDACTED = "(redacted)"
+local TOO_LONG = "(too long)"
+
+-- Names (flags, key=value keys, headers) whose value is a secret, matched as substrings of the
+-- lowercased name (so `--db-password`, `X-Vault-Token`, `Authorization`; `--author` too).
+local secret_words = { "pass", "pwd", "token", "secret", "apikey", "api-key", "api_key", "credential",
+  "auth", "cookie" }
+
+local function secret_name(name)
+  local lower = name:lower()
+  for _, word in ipairs(secret_words) do
+    if lower:find(word, 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
+-- `name=value` and `name: value` (also `"name": "value"`, JSON) anywhere in an argument, e.g.
+-- `--password=x`, `token=x&a=b`, `-H 'Authorization: Bearer x'`, `sh -c "X_TOKEN=x cmd"`. A quoted
+-- value ends at its closing quote; else an `=` value ends at a blank, `&`, `;` or quote, and a `:`
+-- value (a header's has blanks) at a quote or the end.
+local function redact_pairs(s)
+  local out, pos = {}, 1
+  while true do
+    local _, ne, name, sep = s:find("([%w_%.%-]+)\"?%s*([=:])", pos)
+    if ne == nil then
+      break
+    end
+    local vs = ne + 1
+    if sep == ":" then
+      vs = s:find("[^ \t]", vs) or #s + 1
+    end
+    local ve
+    if not secret_name(name) or (sep == ":" and s:sub(ne + 1, ne + 2) == "//") then
+      ve = nil
+    else
+      local q = s:sub(vs, vs)
+      if q == "'" or q == '"' then
+        vs = vs + 1
+        ve = (s:find(q, vs, true) or #s + 1) - 1
+      elseif sep == "=" then
+        ve = (s:find("[%s&;'\"]", vs) or #s + 1) - 1
+      else
+        ve = (s:find("['\"]", vs) or #s + 1) - 1
+      end
+    end
+    if ve ~= nil and ve >= vs then
+      table.insert(out, s:sub(pos, vs - 1) .. REDACTED)
+      pos = ve + 1
+    else
+      table.insert(out, s:sub(pos, ne))
+      pos = ne + 1
+    end
+  end
+  table.insert(out, s:sub(pos))
+  return table.concat(out)
+end
+
+local function legacy_token(prefix, rest)
+  -- OpenBao legacy service/batch/recovery tokens: `s.` / `b.` / `r.` + 24 characters.
+  if #rest >= 24 then
+    return prefix .. REDACTED
+  end
+end
+
+-- Token shapes, wherever they are: OpenBao (sdk/helper/consts/token_consts.go), GitHub, Tailscale
+-- auth keys, JWTs. The prefix is kept, to show what kind it was.
+local token_shapes = {
+  { "(hv[sbr]%.)[%w_%-]+", "%1" .. REDACTED },
+  { "%f[%w]([sbr]%.)(%w+)", legacy_token },
+  { "(github_pat_)[%w_]+", "%1" .. REDACTED },
+  { "%f[%w](gh[pousr]_)%w+", "%1" .. REDACTED },
+  { "(tskey%-)[%w%-]+", "%1" .. REDACTED },
+  { "eyJ[%w_%-]*%.[%w_%-]+%.[%w_%-]*", REDACTED },
+}
+
+local function redact_arg(s)
+  -- URL credentials: scheme://user:password@host.
+  s = s:gsub("(%a[%w+%.%-]*://[^/@%s:]*):[^@/%s]*@", "%1:" .. REDACTED .. "@")
+  -- curl's attached forms: --user=u:p, --proxy-user=u:p, -uu:p, -Uu:p.
+  s = s:gsub("^(%-%-[%w%-]*user=[^:]*:).+$", "%1" .. REDACTED)
+  s = s:gsub("^(%-[uU][^:]+:).+$", "%1" .. REDACTED)
+  s = redact_pairs(s)
+  for _, shape in ipairs(token_shapes) do
+    s = s:gsub(shape[1], shape[2])
+  end
+  return s
+end
+
+-- curl and friends: `-u user:password` keeps the user.
+local user_flags = { ["-u"] = true, ["-U"] = true, ["--user"] = true, ["--proxy-user"] = true }
+
+local function redact_args(args)
+  local out = {}
+  local i = 1
+  while i <= #args do
+    local arg = args[i]
+    table.insert(out, redact_arg(arg))
+    local nxt = args[i + 1]
+    if nxt ~= nil then
+      local flag = arg:match("^%-%-?([%w_%.%-]+)$")
+      if user_flags[arg] and nxt:find(":", 1, true) then
+        table.insert(out, nxt:match("^[^:]*:") .. REDACTED)
+        i = i + 1
+      elseif flag and secret_name(flag) and nxt:sub(1, 1) ~= "-" then
+        -- `--password x`: the next argument is the value (unless it is another flag, as after
+        -- `--password-stdin`).
+        table.insert(out, REDACTED)
+        i = i + 1
+      end
+    end
+    i = i + 1
+  end
+  return out
+end
+
+-- Takes the aN= / aN_len= / aN[i]= keys out of `log` and returns the arguments in order, or nil if
+-- there are none. A record holds a slice of the arguments (a long argv spans several EXECVE records
+-- of one event, argc only in the first); a hole is an argument this slice skipped, so "". An
+-- argument over the kernel's 7,500-byte limit comes in hex pieces, possibly across records: it is
+-- never shipped (a secret could straddle two pieces). Gap: a `--password` at the end of one record
+-- whose value starts the next one ships that value (only past ~7.5 KB of arguments).
+local function execve_args(log)
+  local args, first, last = {}, nil, nil
+  for key, value in pairs(log) do
+    local n, piece = key:match("^a(%d+)(.*)$")
+    if n and (piece == "" or piece == "_len" or piece:match("^%[%d+%]$")) then
+      n = tonumber(n)
+      if piece == "" then
+        args[n] = args[n] or value
+      else
+        args[n] = TOO_LONG
+      end
+      log[key] = nil
+      first = math.min(first or n, n)
+      last = math.max(last or n, n)
+    end
+  end
+  if first == nil then
+    return nil
+  end
+  local list = {}
+  for n = first, last do
+    table.insert(list, args[n] or "")
+  end
+  return list
+end
+
 function audit_parse(tag, timestamp, record)
   local msg = record.message
   if type(msg) ~= "string" then
@@ -513,11 +674,15 @@ function audit_parse(tag, timestamp, record)
   body = body or msg
   local rtype, epoch, seq, rest = body:match("^type=(%S+) msg=audit%((%d+%.?%d*):(%d+)%):%s*(.*)$")
   if rtype == nil then
+    -- An EXECVE line that doesn't parse would ship its arguments whole: drop it.
+    if body:match("^type=EXECVE%s") then
+      return -1, timestamp, record
+    end
     return 0, timestamp, record
   end
   -- ENRICHED: the resolved names follow a \x1d (never inside a value: both encode control chars).
   local log = {}
-  audit_kv(rest:gsub("\29", " "), log)
+  audit_kv((rest:gsub("\29", " ")), log, rtype == "EXECVE")
   log.record_type = rtype
   log.sequence = tonumber(seq)
   log.node = node
@@ -538,6 +703,21 @@ function audit_parse(tag, timestamp, record)
     name = audit_take(log, "comm"),
   })
   local outcome = audit_outcome(log.res) or audit_outcome(log.result)
+
+  -- EXECVE: the arguments, redacted, replace the line in `message` (the raw line holds them whole).
+  if rtype == "EXECVE" then
+    local args = execve_args(log)
+    local command_line = ""
+    if args then
+      args = redact_args(args)
+      command_line = table.concat(args, " ")
+      process = process or {}
+      process.args = args
+      process.command_line = command_line
+      process.args_count = tonumber(log.argc)
+    end
+    record.message = command_line
+  end
 
   record.auditd = { log = log }
   record.user = user
