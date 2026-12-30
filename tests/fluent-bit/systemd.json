@@ -1,6 +1,15 @@
 {
   "tag": "system.systemd.test",
   "filters": "01_systemd.conf",
+  "files": [
+    "etc/systemd/system/consul.service",
+    "usr/lib/systemd/system/ssh.service",
+    "usr/lib/systemd/system/getty@.service",
+    "usr/lib/systemd/system/systemd-coredump@.service",
+    "usr/lib/systemd/user/gpg-agent.service",
+    "usr/lib/systemd/system/multi-user.target.wants/ssh.service",
+    "etc/hostname"
+  ],
   "cases": [
     {
       "name": "sudo-command-args",
@@ -104,14 +113,29 @@
       "expect": {"service": {"name": "consul.service"}, "_CMDLINE": "/usr/bin/consul agent -config-dir=/etc/consul.d", "message": "test"}
     },
     {
-      "name": "cmdline-unit-without-transient-file-kept",
-      "input": {"_SYSTEMD_UNIT": "other-named.service", "_CMDLINE": "/usr/bin/foo --flag", "MESSAGE": "test"},
-      "expect": {"service": {"name": "other-named.service"}, "_CMDLINE": "/usr/bin/foo --flag", "message": "test"}
+      "name": "cmdline-template-instance-kept",
+      "input": {"_SYSTEMD_UNIT": "getty@tty1.service", "_CMDLINE": "/sbin/agetty -o -p -- \\u --noclear - linux", "MESSAGE": "test"},
+      "expect": {"service": {"name": "getty@tty1.service"}, "_CMDLINE": "/sbin/agetty -o -p -- \\u --noclear - linux", "message": "test"}
     },
     {
-      "name": "cmdline-unit-name-with-path-kept",
-      "input": {"_SYSTEMD_UNIT": "../../../etc/hostname", "_CMDLINE": "/usr/bin/foo --flag", "MESSAGE": "test"},
-      "expect": {"service": {"name": "../../../etc/hostname"}, "_CMDLINE": "/usr/bin/foo --flag", "message": "test"}
+      "name": "cmdline-unit-without-file",
+      "input": {"_SYSTEMD_UNIT": "other-named.service", "_CMDLINE": "/usr/bin/foo FAKESECRET", "MESSAGE": "test"},
+      "expect": {"service": {"name": "other-named.service"}, "_CMDLINE": "/usr/bin/foo", "message": "test"}
+    },
+    {
+      "name": "cmdline-instance-without-template-file",
+      "input": {"_SYSTEMD_UNIT": "other@x.service", "_CMDLINE": "/usr/bin/foo FAKESECRET", "MESSAGE": "test"},
+      "expect": {"service": {"name": "other@x.service"}, "_CMDLINE": "/usr/bin/foo", "message": "test"}
+    },
+    {
+      "name": "cmdline-unit-name-with-path",
+      "input": {"_SYSTEMD_UNIT": "../../../etc/hostname", "_CMDLINE": "/usr/bin/foo FAKESECRET", "MESSAGE": "test"},
+      "expect": {"service": {"name": "../../../etc/hostname"}, "_CMDLINE": "/usr/bin/foo", "message": "test"}
+    },
+    {
+      "name": "cmdline-unit-name-is-directory",
+      "input": {"_SYSTEMD_UNIT": "multi-user.target.wants", "_CMDLINE": "/usr/bin/foo FAKESECRET", "MESSAGE": "test"},
+      "expect": {"service": {"name": "multi-user.target.wants"}, "_CMDLINE": "/usr/bin/foo", "message": "test"}
     },
     {
       "name": "cmdline-object-and-coredump",
@@ -228,6 +252,21 @@
       "name": "manager-system-unit-kept",
       "input": {"SYSLOG_IDENTIFIER": "systemd", "_SYSTEMD_UNIT": "init.scope", "UNIT": "ssh.service", "MESSAGE": "Started ssh.service - OpenBSD Secure Shell server."},
       "expect": {"service": {"name": "init.scope"}, "UNIT": "ssh.service", "message": "Started ssh.service - OpenBSD Secure Shell server."}
+    },
+    {
+      "name": "manager-unit-without-file",
+      "input": {"SYSLOG_IDENTIFIER": "systemd", "_SYSTEMD_UNIT": "init.scope", "UNIT": "backup.service", "MESSAGE": "Started backup.service - /usr/bin/restic backup --password FAKESECRET."},
+      "expect": {"service": {"name": "init.scope"}, "UNIT": "backup.service", "message": "Started backup.service"}
+    },
+    {
+      "name": "manager-user-unit-kept",
+      "input": {"SYSLOG_IDENTIFIER": "systemd", "_SYSTEMD_UNIT": "user@1000.service", "_UID": "1000", "USER_UNIT": "gpg-agent.service", "MESSAGE": "Started gpg-agent.service - GnuPG cryptographic agent and passphrase cache."},
+      "expect": {"service": {"name": "user@1000.service"}, "_UID": "1000", "USER_UNIT": "gpg-agent.service", "message": "Started gpg-agent.service - GnuPG cryptographic agent and passphrase cache."}
+    },
+    {
+      "name": "manager-user-unit-with-only-system-file",
+      "input": {"SYSLOG_IDENTIFIER": "systemd", "_SYSTEMD_UNIT": "user@1000.service", "_UID": "1000", "USER_UNIT": "consul.service", "MESSAGE": "Started consul.service - curl FAKESECRET."},
+      "expect": {"service": {"name": "user@1000.service"}, "_UID": "1000", "USER_UNIT": "consul.service", "message": "Started consul.service"}
     },
     {
       "name": "manager-other-message-kept",

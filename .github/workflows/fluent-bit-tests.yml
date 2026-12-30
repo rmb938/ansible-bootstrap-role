@@ -33,9 +33,5 @@ jobs:
           sudo apt-get install -y fluent-bit
           /opt/fluent-bit/bin/fluent-bit --version
 
-      # redact.lua treats a unit as transient while its file exists (see run.py).
-      - name: Create the test transient unit file
-        run: sudo install -D -m 0644 /dev/null /run/systemd/transient/fluent-bit-test-named.service
-
       - name: Run tests
         run: python3 tests/fluent-bit/run.py --fluent-bit /opt/fluent-bit/bin/fluent-bit
