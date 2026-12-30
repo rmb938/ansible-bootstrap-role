@@ -333,6 +333,129 @@ function journal_message_trim(tag, timestamp, record)
   return 2, timestamp, record
 end
 
+-- journald fields → ECS. Names follow Filebeat's journald input
+-- (filebeat/input/journald/pkg/journalfield/default.go and conv.go), except:
+--   * process and user fields go straight to ECS process.* / user.* (Filebeat copies them there
+--     too), with audit_parse's names: user.id = _UID, user.audit.id = _AUDIT_LOGINUID;
+--   * PRIORITY (the syslog severity) → log.syslog.severity.code, plus its name in log.level. ECS's
+--     log.syslog.priority, where Filebeat puts it, is facility * 8 + severity;
+--   * _BOOT_ID → host.boot.id (ECS).
+-- An allowlist: a journal field not named here is dropped (CODE_*, _CAP_EFFECTIVE, timers, cgroup,
+-- journald's disk stats, ...). Runs after the trims above, which read the raw names.
+local JOURNALD_FIELDS = {
+  MESSAGE = "message",
+  MESSAGE_ID = "message_id",
+  PRIORITY = "log.syslog.severity.code",
+  SYSLOG_FACILITY = "log.syslog.facility.code",
+  SYSLOG_IDENTIFIER = "log.syslog.appname",
+  _TRANSPORT = "systemd.transport",
+  _SYSTEMD_UNIT = "systemd.unit",
+  _SYSTEMD_USER_UNIT = "systemd.user_unit",
+  _SYSTEMD_SLICE = "systemd.slice",
+  _SYSTEMD_USER_SLICE = "systemd.user_slice",
+  _SYSTEMD_SESSION = "systemd.session",
+  _SYSTEMD_OWNER_UID = "systemd.owner_uid",
+  _PID = "process.pid",
+  _COMM = "process.name",
+  _EXE = "process.executable",
+  _CMDLINE = "process.command_line",
+  _UID = "user.id",
+  _GID = "user.group.id",
+  _AUDIT_LOGINUID = "user.audit.id",
+  _AUDIT_SESSION = "journald.audit.session",
+  _BOOT_ID = "host.boot.id",
+  _MACHINE_ID = "host.id",
+  UNIT = "journald.unit",
+  COREDUMP_UNIT = "journald.coredump.unit",
+  COREDUMP_USER_UNIT = "journald.coredump.user_unit",
+  _KERNEL_DEVICE = "journald.kernel.device",
+  _KERNEL_SUBSYSTEM = "journald.kernel.subsystem",
+  _UDEV_DEVNODE = "journald.kernel.device_node_path",
+  _UDEV_SYSNAME = "journald.kernel.device_name",
+  _UDEV_DEVLINK = "journald.kernel.device_symlinks",
+  -- The process a privileged one logs about (e.g. systemd-coredump's crashed process).
+  OBJECT_PID = "journald.object.pid",
+  OBJECT_UID = "journald.object.uid",
+  OBJECT_GID = "journald.object.gid",
+  OBJECT_COMM = "journald.object.process.name",
+  OBJECT_EXE = "journald.object.process.executable",
+  OBJECT_CMDLINE = "journald.object.process.command_line",
+  OBJECT_AUDIT_LOGINUID = "journald.object.audit.login_uid",
+  OBJECT_AUDIT_SESSION = "journald.object.audit.session",
+  OBJECT_SYSTEMD_UNIT = "journald.object.systemd.unit",
+  OBJECT_SYSTEMD_USER_UNIT = "journald.object.systemd.user_unit",
+  OBJECT_SYSTEMD_SESSION = "journald.object.systemd.session",
+  OBJECT_SYSTEMD_OWNER_UID = "journald.object.systemd.owner_uid",
+}
+
+-- Numbers in ES (the rest stay strings, as audit_parse leaves user.id).
+local JOURNALD_INTEGERS = {
+  PRIORITY = true, SYSLOG_FACILITY = true, _PID = true, OBJECT_PID = true,
+}
+
+-- Fields Filebeat doesn't translate, kept as it keeps them: journald.custom.<name in lower case>
+-- (conv.go also drops a leading _; none of these has one). PID 1's unit and job results (why a
+-- unit failed or restarted) and logind's session fields.
+local JOURNALD_CUSTOM = {
+  USER_UNIT = true, JOB_TYPE = true, JOB_RESULT = true, UNIT_RESULT = true, EXIT_CODE = true,
+  EXIT_STATUS = true, N_RESTARTS = true, SESSION_ID = true, USER_ID = true, LEADER = true,
+}
+
+-- syslog severities, lower case (journald's PRIORITY is 0-7).
+local SYSLOG_LEVELS = {
+  [0] = "emergency", "alert", "critical", "error", "warning", "notice", "info", "debug",
+}
+
+-- Sets `value` at the dotted `path` in `t`, creating the tables on the way.
+local function put_path(t, path, value)
+  local keys = {}
+  for k in path:gmatch("[^.]+") do
+    keys[#keys + 1] = k
+  end
+  for i = 1, #keys - 1 do
+    if type(t[keys[i]]) ~= "table" then
+      t[keys[i]] = {}
+    end
+    t = t[keys[i]]
+  end
+  t[keys[#keys]] = value
+end
+
+-- service.name: the unit, else the syslog identifier (processes outside a unit), else `kernel` for
+-- kernel messages (no unit; boot alone writes ~1000).
+function journald_ecs(tag, timestamp, record)
+  local out = {}
+  local service = record._SYSTEMD_UNIT or record.SYSLOG_IDENTIFIER
+  if service == nil and record._TRANSPORT == "kernel" then
+    service = "kernel"
+  end
+  -- Journal field names are upper case; anything else was set by a filter (host.name) and is
+  -- kept. Copied first, so the journal's host.* fields go into the same `host` table.
+  for key, value in pairs(record) do
+    if type(key) ~= "string" or not key:match("^[A-Z0-9_]+$") then
+      out[key] = value
+    end
+  end
+  for key, value in pairs(record) do
+    if JOURNALD_FIELDS[key] then
+      if JOURNALD_INTEGERS[key] then
+        value = tonumber(value) or value
+      end
+      put_path(out, JOURNALD_FIELDS[key], value)
+    elseif JOURNALD_CUSTOM[key] then
+      put_path(out, "journald.custom." .. key:lower(), value)
+    end
+  end
+  if service ~= nil then
+    out.service = { name = service }
+  end
+  local level = SYSLOG_LEVELS[tonumber(record.PRIORITY)]
+  if level then
+    put_path(out, "log.level", level)
+  end
+  return 2, timestamp, out
+end
+
 -- audit.log lines start with `type=NAME`, after `node=<name> ` when auditd's name_format is set.
 function audit_user_cmd_trim(tag, timestamp, record)
   local msg = record.message
