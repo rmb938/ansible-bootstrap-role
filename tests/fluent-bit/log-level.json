@@ -1,0 +1,26 @@
+{
+  "tag": "service.elasticsearch.server",
+  "filters": "04_log-level.conf",
+  "cases": [
+    {
+      "name": "flat-upper",
+      "input": {"log.level": "INFO", "message": "started"},
+      "expect": {"log.level": "info", "message": "started"}
+    },
+    {
+      "name": "nested-upper",
+      "input": {"log": {"level": "WARN", "logger": "x"}, "message": "slow"},
+      "expect": {"log": {"level": "warn", "logger": "x"}, "message": "slow"}
+    },
+    {
+      "name": "lower-kept",
+      "input": {"log": {"level": "error"}, "message": "failed"},
+      "expect": {"log": {"level": "error"}, "message": "failed"}
+    },
+    {
+      "name": "no-level",
+      "input": {"message": "plain"},
+      "expect": {"message": "plain"}
+    }
+  ]
+}

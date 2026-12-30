@@ -585,6 +585,7 @@
     - 01_systemd.conf
     - 02_system-files.conf
     - 03_cloud.conf
+    - 04_log-level.conf
   register: fluentbit_filters
 
 - name: Create fluentbit parsers directory
