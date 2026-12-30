@@ -14,14 +14,14 @@ A case:
   expect_timestamp  optional: the record's new time (ISO 8601); default = unchanged. Times
                     pass through a double, so use fractions it holds exactly (.25, .5)
 
+A suite can also list `files`: paths (relative to /) that exist for its run, such as unit
+files. redact.lua looks for unit files under /etc/systemd/ and /usr/lib/systemd/; the runner
+points those at a fake root in its temp dir and creates the listed files there (empty).
+
 Run with fluent-bit on the host (CI installs it from packages.fluentbit.io):
   tests/fluent-bit/run.py --fluent-bit /opt/fluent-bit/bin/fluent-bit
 or in the upstream container:
   tests/fluent-bit/run.py --podman cr.fluentbit.io/fluent/fluent-bit:5.2.2
-
-redact.lua treats a unit as transient while a file of its name is in
-/run/systemd/transient/. On the host that file has to exist before the run (CI creates it);
-with --podman the runner mounts its own directory there.
 """
 
 import argparse
@@ -35,8 +35,8 @@ import tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 TEMPLATES = HERE.parent.parent / "templates" / "etc"
 SCRIPT_PATH = "/etc/fluent-bit/scripts/redact.lua"
-TRANSIENT_UNIT = "fluent-bit-test-named.service"
-TRANSIENT_DIR = "/run/systemd/transient"
+# Unit file dirs in redact.lua, as quoted string prefixes; each goes under the fake root.
+UNIT_DIRS = ('"/etc/systemd/', '"/usr/lib/systemd/')
 # Input time of every case: 2026-12-30T00:00:00Z.
 INPUT_TIME = 1798588800
 INPUT_TIME_ISO = "2026-12-30T00:00:00.000000Z"
@@ -58,11 +58,25 @@ def render(path, tmp):
     return text.replace(SCRIPT_PATH, str(tmp / "redact.lua"))
 
 
+def render_lua(path, tmp):
+    """Like render, and points redact.lua's unit file dirs at the fake root `tmp/root`."""
+    text = render(path, tmp)
+    for prefix in UNIT_DIRS:
+        if prefix not in text:
+            sys.exit(f"{path}: no {prefix} in it; update UNIT_DIRS in the runner")
+        text = text.replace(prefix, f'"{tmp}/root{prefix[1:]}')
+    return text
+
+
 def config(suite, tmp):
+    for name in suite.get("files", []):
+        path = tmp / "root" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
     filters = tmp / "filters.conf"
     filters.write_text(render(TEMPLATES / "fluent-bit-filters.d" / suite["filters"], tmp))
     (tmp / "redact.lua").write_text(
-        render(TEMPLATES / "fluent-bit" / "scripts" / "redact.lua", tmp))
+        render_lua(TEMPLATES / "fluent-bit" / "scripts" / "redact.lua", tmp))
     conf = tmp / "fluent-bit.conf"
     conf.write_text(f"""\
 [SERVICE]
@@ -89,16 +103,10 @@ def config(suite, tmp):
 def run_fluent_bit(args, suite, tmp):
     conf = config(suite, tmp)
     if args.podman:
-        transient = tmp / "transient"
-        transient.mkdir()
-        (transient / TRANSIENT_UNIT).touch()
         command = ["podman", "run", "--rm", "-i", "--network", "none",
-                   "-v", f"{tmp}:{tmp}:Z", "-v", f"{transient}:{TRANSIENT_DIR}:Z",
+                   "-v", f"{tmp}:{tmp}:Z",
                    args.podman, "/fluent-bit/bin/fluent-bit", "-c", str(conf)]
     else:
-        if not pathlib.Path(TRANSIENT_DIR, TRANSIENT_UNIT).exists():
-            sys.exit(f"{TRANSIENT_DIR}/{TRANSIENT_UNIT} is missing; create it first "
-                     f"(sudo install -D -m 0644 /dev/null {TRANSIENT_DIR}/{TRANSIENT_UNIT})")
         command = [args.fluent_bit, "-c", str(conf)]
     stdin = "".join(
         json.dumps([INPUT_TIME, dict(case["input"], test_case=case["name"])]) + "\n"

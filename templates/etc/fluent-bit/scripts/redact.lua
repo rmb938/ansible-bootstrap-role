@@ -86,20 +86,47 @@ end
 local user_comm = { sudo = true, su = true, pkexec = true, run0 = true }
 local user_units = { ["cron.service"] = true, ["atd.service"] = true }
 
--- Transient units: systemd-run/run0 ones (run-*), and any other name (`systemd-run --unit=NAME`)
--- while its file exists in `dir`. Their Description= defaults to the command line.
-local function transient_unit(unit, dir)
-  if type(unit) ~= "string" then
-    return false
-  end
-  if unit:match("^run%-") then
+-- Unit files that only root installs: packages (/usr/lib) and the admin or Ansible (/etc). Not
+-- /run (transient units from systemd-run/run0, generators, runtime units) and not home dirs.
+-- Noble is merged-/usr, so /lib/systemd is the same directory and not on systemd's search path.
+local system_unit_dirs = { "/etc/systemd/system/", "/usr/lib/systemd/system/" }
+local user_unit_dirs = { "/etc/systemd/user/", "/usr/lib/systemd/user/" }
+
+local unit_types = {
+  service = true, socket = true, target = true, device = true, mount = true, automount = true,
+  swap = true, timer = true, path = true, slice = true, scope = true,
+}
+
+local function file_exists(path)
+  local f = io.open(path, "r")
+  if f then
+    f:close()
     return true
   end
-  -- Unit name characters only (systemd escapes others as \xNN), so no `/` reaches the path.
-  if unit:match("^[%w:_.@\\%-]+$") then
-    local f = io.open(dir .. unit, "r")
-    if f then
-      f:close()
+  return false
+end
+
+-- Whether `unit` (or its template, `foo@.service` for `foo@bar.service`) has a unit file in one of
+-- `dirs`. Fails closed: everything else counts as something a user could have started, since a
+-- transient unit (`systemd-run --unit=NAME`) can take almost any name and its Description=
+-- defaults to the command line. The unit's files are checked when fluent-bit reads the record,
+-- which can be long after the unit ran (backlog, reboot), so a transient unit's own file in /run
+-- may be gone by then: it can't be the test. systemd refuses a transient unit whose name (or
+-- template) already has a unit file (unit_is_pristine), so a name with a file here is not one.
+local function persistent_unit(unit, dirs)
+  -- Unit name characters only (systemd escapes others as \xNN), so no `/` reaches the path, and a
+  -- unit type suffix, so no directory (`foo.service.d`, `multi-user.target.wants`) counts.
+  if type(unit) ~= "string" or not unit:match("^[%w:_.@\\%-]+$")
+      or not unit_types[unit:match("%.(%a+)$")] then
+    return false
+  end
+  local template
+  local prefix, suffix = unit:match("^([^@]*@).*(%.%a+)$")
+  if prefix then
+    template = prefix .. suffix
+  end
+  for _, dir in ipairs(dirs) do
+    if file_exists(dir .. unit) or (template and file_exists(dir .. template)) then
       return true
     end
   end
@@ -130,7 +157,7 @@ local function user_triggered(record, prefix)
   if user_units[unit] or unit:match("^session%-.+%.scope$") then
     return true
   end
-  return transient_unit(unit, "/run/systemd/transient/")
+  return not persistent_unit(unit, system_unit_dirs)
 end
 
 -- systemd-coredump's own copies of the crashed process's command line and environment.
@@ -221,14 +248,14 @@ local function pkexec_trim(record, msg)
 end
 
 -- PID 1 and user managers: `<verb> <unit> - <Description>`. A transient unit's Description defaults
--- to its command line (systemd-run's run.c), so cut it after the unit name. UNIT is set by PID 1,
--- USER_UNIT by a user manager (running as _UID, transient files in its runtime dir).
+-- to its command line (systemd-run's run.c), so cut it after the unit name unless the unit has a
+-- unit file (see persistent_unit). UNIT is set by PID 1, USER_UNIT by a user manager.
 local function manager_trim(record, msg)
-  local unit, dir = record.UNIT, "/run/systemd/transient/"
-  if unit == nil and record.USER_UNIT ~= nil and record._UID ~= nil then
-    unit, dir = record.USER_UNIT, "/run/user/" .. tostring(record._UID) .. "/systemd/transient/"
+  local unit, dirs = record.UNIT, system_unit_dirs
+  if unit == nil then
+    unit, dirs = record.USER_UNIT, user_unit_dirs
   end
-  if not transient_unit(unit, dir) then
+  if type(unit) ~= "string" or persistent_unit(unit, dirs) then
     return nil
   end
   local pos = msg:find(" " .. unit .. " - ", 1, true)
