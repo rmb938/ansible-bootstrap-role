@@ -621,6 +621,16 @@
 #   ansible.builtin.systemd:
 #     daemon_reload: true
 
+# Check the config before fluent-bit starts or restarts with it, so a broken file fails the
+# run here instead of leaving the host without logging. --dry-run parses every included file
+# and loads the lua scripts (syntax errors fail it, exit 1), without connecting or writing
+# state. It doesn't check that a lua filter's `call` function exists; that fails only at
+# startup (the CI tests run the role's own filters for real). Runs on every play, so files
+# other roles put in the include dirs are checked too.
+- name: Check fluentbit config
+  ansible.builtin.command: /opt/fluent-bit/bin/fluent-bit --dry-run -c /etc/fluent-bit/fluent-bit.conf
+  changed_when: false
+
 - name: Start fluentbit
   ansible.builtin.systemd:
     service: fluent-bit
