@@ -13,6 +13,7 @@ A case:
   expect            the whole record after the filters, or "dropped"
   expect_timestamp  optional: the record's new time (ISO 8601); default = unchanged. Times
                     pass through a double, so use fractions it holds exactly (.25, .5)
+  expect_tag        optional: the record's tag at the end (rewrite_tag); default = the suite's
 
 A suite can also list `files`: paths (relative to /) that exist for its run, such as unit
 files. redact.lua looks for unit files under /etc/systemd/ and /usr/lib/systemd/; the runner
@@ -90,6 +91,13 @@ def config(suite, tmp):
 
 @INCLUDE {filters}
 
+# Last, so it sees each record's final tag.
+[FILTER]
+    Name  lua
+    Match *
+    call  test_tag
+    code  function test_tag(tag, timestamp, record) record.test_tag = tag return 2, timestamp, record end
+
 [OUTPUT]
     Name             stdout
     Match            *
@@ -158,6 +166,10 @@ def check_suite(args, path):
         if got is None:
             failures.append(f"{name}: dropped, expected\n  {json.dumps(case['expect'], sort_keys=True)}")
             continue
+        tag = got.pop("test_tag", None)
+        want_tag = case.get("expect_tag", suite["tag"])
+        if tag != want_tag:
+            failures.append(f"{name}: tag {tag}, expected {want_tag}")
         timestamp = got.pop("@timestamp", None)
         want_timestamp = case.get("expect_timestamp", INPUT_TIME_ISO)
         if timestamp != want_timestamp:

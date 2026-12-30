@@ -3,13 +3,188 @@
   "filters": "02_system-files.conf",
   "cases": [
     {
-      "name": "execve-dropped",
-      "input": {"message": "type=EXECVE msg=audit(1798588800.25:20): argc=2 a0=\"cat\" a1=\"FAKESECRET\""},
-      "expect": "dropped"
+      "name": "execve-plain-kept",
+      "input": {"message": "type=EXECVE msg=audit(1798588800.25:40): argc=3 a0=\"ls\" a1=\"-l\" a2=\"/tmp\""},
+      "expect_tag": "commands.audit",
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "ls -l /tmp",
+        "auditd": {"log": {"record_type": "EXECVE", "sequence": 40, "argc": "3"}},
+        "process": {"args": ["ls", "-l", "/tmp"], "args_count": 3, "command_line": "ls -l /tmp"},
+        "service": {"name": "auditd"}
+      }
     },
     {
-      "name": "execve-with-node-dropped",
-      "input": {"message": "node=host1 type=EXECVE msg=audit(1798588800.25:20): argc=1 a0=\"FAKESECRET\""},
+      "name": "execve-node-hex-arg-decoded",
+      "input": {"message": "node=host1 type=EXECVE msg=audit(1798588800.25:41): argc=2 a0=\"cat\" a1=6D792066696C652E747874"},
+      "expect_tag": "commands.audit",
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "cat my file.txt",
+        "auditd": {"log": {"record_type": "EXECVE", "sequence": 41, "node": "host1", "argc": "2"}},
+        "process": {"args": ["cat", "my file.txt"], "args_count": 2, "command_line": "cat my file.txt"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "execve-flag-equals-redacted",
+      "input": {"message": "type=EXECVE msg=audit(1798588800.25:42): argc=5 a0=\"mysql\" a1=\"--password=FAKESECRET\" a2=\"-u\" a3=\"bob\" a4=\"--db-token=FAKESECRET\""},
+      "expect_tag": "commands.audit",
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "mysql --password=(redacted) -u bob --db-token=(redacted)",
+        "auditd": {"log": {"record_type": "EXECVE", "sequence": 42, "argc": "5"}},
+        "process": {"args": ["mysql", "--password=(redacted)", "-u", "bob", "--db-token=(redacted)"], "args_count": 5, "command_line": "mysql --password=(redacted) -u bob --db-token=(redacted)"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "execve-flag-next-arg-redacted",
+      "input": {"message": "type=EXECVE msg=audit(1798588800.25:43): argc=5 a0=\"bao\" a1=\"login\" a2=\"--token\" a3=\"FAKESECRET\" a4=\"-method=token\""},
+      "expect_tag": "commands.audit",
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "bao login --token (redacted) -method=token",
+        "auditd": {"log": {"record_type": "EXECVE", "sequence": 43, "argc": "5"}},
+        "process": {"args": ["bao", "login", "--token", "(redacted)", "-method=token"], "args_count": 5, "command_line": "bao login --token (redacted) -method=token"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "execve-flag-then-flag-kept",
+      "input": {"message": "type=EXECVE msg=audit(1798588800.25:44): argc=5 a0=\"docker\" a1=\"login\" a2=\"--password-stdin\" a3=\"-u\" a4=\"bob\""},
+      "expect_tag": "commands.audit",
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "docker login --password-stdin -u bob",
+        "auditd": {"log": {"record_type": "EXECVE", "sequence": 44, "argc": "5"}},
+        "process": {"args": ["docker", "login", "--password-stdin", "-u", "bob"], "args_count": 5, "command_line": "docker login --password-stdin -u bob"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "execve-curl-user-redacted",
+      "input": {"message": "type=EXECVE msg=audit(1798588800.25:45): argc=8 a0=\"curl\" a1=\"-u\" a2=\"alice:FAKESECRET\" a3=\"--user=bob:FAKESECRET\" a4=\"-ucarol:FAKESECRET\" a5=\"-U\" a6=\"dave:FAKESECRET\" a7=\"https://example.com\""},
+      "expect_tag": "commands.audit",
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "curl -u alice:(redacted) --user=bob:(redacted) -ucarol:(redacted) -U dave:(redacted) https://example.com",
+        "auditd": {"log": {"record_type": "EXECVE", "sequence": 45, "argc": "8"}},
+        "process": {"args": ["curl", "-u", "alice:(redacted)", "--user=bob:(redacted)", "-ucarol:(redacted)", "-U", "dave:(redacted)", "https://example.com"], "args_count": 8, "command_line": "curl -u alice:(redacted) --user=bob:(redacted) -ucarol:(redacted) -U dave:(redacted) https://example.com"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "execve-headers-redacted",
+      "input": {"message": "type=EXECVE msg=audit(1798588800.25:46): argc=10 a0=\"curl\" a1=\"-H\" a2=417574686F72697A6174696F6E3A204265617265722046414B45534543524554 a3=\"-H\" a4=582D5661756C742D546F6B656E3A2046414B45534543524554 a5=\"-H\" a6=436F6F6B69653A207369643D46414B45534543524554 a7=\"-H\" a8=4163636570743A206170706C69636174696F6E2F6A736F6E a9=\"https://example.com\""},
+      "expect_tag": "commands.audit",
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "curl -H Authorization: (redacted) -H X-Vault-Token: (redacted) -H Cookie: (redacted) -H Accept: application/json https://example.com",
+        "auditd": {"log": {"record_type": "EXECVE", "sequence": 46, "argc": "10"}},
+        "process": {"args": ["curl", "-H", "Authorization: (redacted)", "-H", "X-Vault-Token: (redacted)", "-H", "Cookie: (redacted)", "-H", "Accept: application/json", "https://example.com"], "args_count": 10, "command_line": "curl -H Authorization: (redacted) -H X-Vault-Token: (redacted) -H Cookie: (redacted) -H Accept: application/json https://example.com"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "execve-url-credentials-redacted",
+      "input": {"message": "type=EXECVE msg=audit(1798588800.25:47): argc=4 a0=\"git\" a1=\"clone\" a2=\"https://alice:FAKESECRET@github.com/x/y.git\" a3=\"https://h.example/p?a=1&access_token=FAKESECRET&b=2\""},
+      "expect_tag": "commands.audit",
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "git clone https://alice:(redacted)@github.com/x/y.git https://h.example/p?a=1&access_token=(redacted)&b=2",
+        "auditd": {"log": {"record_type": "EXECVE", "sequence": 47, "argc": "4"}},
+        "process": {"args": ["git", "clone", "https://alice:(redacted)@github.com/x/y.git", "https://h.example/p?a=1&access_token=(redacted)&b=2"], "args_count": 4, "command_line": "git clone https://alice:(redacted)@github.com/x/y.git https://h.example/p?a=1&access_token=(redacted)&b=2"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "execve-shell-script-redacted",
+      "input": {"message": "type=EXECVE msg=audit(1798588800.25:48): argc=3 a0=\"sh\" a1=\"-c\" a2=6578706F72742044425F50415353574F52443D46414B455345435245543B206375726C202D6420277B2270617373776F7264223A202246414B45534543524554222C202275736572223A2022626F62227D272068747470733A2F2F6578616D706C652E636F6D"},
+      "expect_tag": "commands.audit",
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "sh -c export DB_PASSWORD=(redacted); curl -d '{\"password\": \"(redacted)\", \"user\": \"bob\"}' https://example.com",
+        "auditd": {"log": {"record_type": "EXECVE", "sequence": 48, "argc": "3"}},
+        "process": {"args": ["sh", "-c", "export DB_PASSWORD=(redacted); curl -d '{\"password\": \"(redacted)\", \"user\": \"bob\"}' https://example.com"], "args_count": 3, "command_line": "sh -c export DB_PASSWORD=(redacted); curl -d '{\"password\": \"(redacted)\", \"user\": \"bob\"}' https://example.com"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "execve-token-shapes-redacted",
+      "input": {"message": "type=EXECVE msg=audit(1798588800.25:49): argc=8 a0=\"x\" a1=\"hvs.FAKESECRETabc\" a2=\"s.FAKESECRET0123456789abcdef\" a3=\"s.example.com\" a4=\"ghp_FAKESECRET123\" a5=\"github_pat_FAKESECRET_x\" a6=\"tskey-auth-FAKESECRET\" a7=\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiFAKESECRET.c2lnFAKESECRET\""},
+      "expect_tag": "commands.audit",
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "x hvs.(redacted) s.(redacted) s.example.com ghp_(redacted) github_pat_(redacted) tskey-(redacted) (redacted)",
+        "auditd": {"log": {"record_type": "EXECVE", "sequence": 49, "argc": "8"}},
+        "process": {"args": ["x", "hvs.(redacted)", "s.(redacted)", "s.example.com", "ghp_(redacted)", "github_pat_(redacted)", "tskey-(redacted)", "(redacted)"], "args_count": 8, "command_line": "x hvs.(redacted) s.(redacted) s.example.com ghp_(redacted) github_pat_(redacted) tskey-(redacted) (redacted)"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "execve-env-pair-redacted",
+      "input": {"message": "type=EXECVE msg=audit(1798588800.25:50): argc=4 a0=\"env\" a1=\"API_KEY=FAKESECRET\" a2=\"HOME=/root\" a3=\"cmd\""},
+      "expect_tag": "commands.audit",
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "env API_KEY=(redacted) HOME=/root cmd",
+        "auditd": {"log": {"record_type": "EXECVE", "sequence": 50, "argc": "4"}},
+        "process": {"args": ["env", "API_KEY=(redacted)", "HOME=/root", "cmd"], "args_count": 4, "command_line": "env API_KEY=(redacted) HOME=/root cmd"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "execve-empty-arg-kept",
+      "input": {"message": "type=EXECVE msg=audit(1798588800.25:51): argc=3 a0=\"printf\" a1=\"\" a2=\"x\""},
+      "expect_tag": "commands.audit",
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "printf  x",
+        "auditd": {"log": {"record_type": "EXECVE", "sequence": 51, "argc": "3"}},
+        "process": {"args": ["printf", "", "x"], "args_count": 3, "command_line": "printf  x"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "execve-continuation-record",
+      "input": {"message": "type=EXECVE msg=audit(1798588800.25:52): a5=\"x\" a7=\"y\""},
+      "expect_tag": "commands.audit",
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "x  y",
+        "auditd": {"log": {"record_type": "EXECVE", "sequence": 52}},
+        "process": {"args": ["x", "", "y"], "command_line": "x  y"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "execve-long-arg-first-piece",
+      "input": {"message": "type=EXECVE msg=audit(1798588800.25:53): argc=2 a0=\"cat\" a1_len=20 a1[0]=46414B45534543"},
+      "expect_tag": "commands.audit",
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "cat (too long)",
+        "auditd": {"log": {"record_type": "EXECVE", "sequence": 53, "argc": "2"}},
+        "process": {"args": ["cat", "(too long)"], "args_count": 2, "command_line": "cat (too long)"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "execve-long-arg-next-piece",
+      "input": {"message": "type=EXECVE msg=audit(1798588800.25:53): a1[1]=524554"},
+      "expect_tag": "commands.audit",
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "(too long)",
+        "auditd": {"log": {"record_type": "EXECVE", "sequence": 53}},
+        "process": {"args": ["(too long)"], "command_line": "(too long)"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "execve-unparseable-dropped",
+      "input": {"message": "type=EXECVE msg=garbage a0=\"FAKESECRET\""},
       "expect": "dropped"
     },
     {
