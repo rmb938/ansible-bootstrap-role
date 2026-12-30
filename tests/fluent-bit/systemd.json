@@ -13,6 +13,26 @@
       "expect": {"service": {"name": "sudo"}, "message": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=(removed) ; COMMAND=/usr/bin/env"}
     },
     {
+      "name": "sudo-env-value-holds-command",
+      "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=FOO=COMMAND=FAKESECRET ; COMMAND=/usr/bin/ls"},
+      "expect": {"service": {"name": "sudo"}, "message": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=(removed) ; COMMAND=/usr/bin/ls"}
+    },
+    {
+      "name": "sudo-env-value-holds-separator",
+      "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=FOO=a ; COMMAND=FAKESECRET ; COMMAND=/usr/bin/ls -l FAKESECRET"},
+      "expect": {"service": {"name": "sudo"}, "message": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=(removed) ; COMMAND=(unknown)"}
+    },
+    {
+      "name": "sudo-arg-holds-env",
+      "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/curl -u alice:FAKESECRET ENV=x"},
+      "expect": {"service": {"name": "sudo"}, "message": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/curl"}
+    },
+    {
+      "name": "sudo-arg-holds-env-field",
+      "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/sh -c 'echo FAKESECRET ; ENV=x'"},
+      "expect": {"service": {"name": "sudo"}, "message": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/sh"}
+    },
+    {
       "name": "sudo-env-no-command",
       "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=TOKEN=FAKESECRET"},
       "expect": {"service": {"name": "sudo"}, "message": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=(removed)"}

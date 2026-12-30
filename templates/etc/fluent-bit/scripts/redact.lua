@@ -39,10 +39,14 @@ end
 
 -- journald, sudo's syslog line:
 --   user : TTY=pts/0 ; PWD=/home/user ; USER=root ; [ENV=A=1 B=2 ; ]COMMAND=/usr/bin/foo args...
--- COMMAND= keeps only the program (sudo escapes blanks in it, so it ends at the first space).
--- Everything after it goes: the arguments, and the ` ; EXIT=` / ` ; SIGNAL=` that
+-- COMMAND= keeps only the program (sudo escapes blanks in it as #040, so it ends at the first
+-- space). Everything after it goes: the arguments, and the ` ; EXIT=` / ` ; SIGNAL=` that
 -- `log_exit_status` (off here) would add. ENV= values (`sudo VAR=value cmd`) go too.
 -- Lines over sudo's syslog limit continue as `user : (command continued) <more args>`: dropped.
+-- Fields are joined by ` ; ` (new_logline), so ENV= and COMMAND= only count at a field start:
+-- a value or an argument can hold `ENV=` / `COMMAND=` too. ENV= is the field before COMMAND=,
+-- so an `ENV=` after COMMAND= is an argument. ENV= values escape only control characters, so
+-- one can hold a whole ` ; COMMAND=`: if a second one follows, the program is not known.
 function sudo_command_trim(tag, timestamp, record)
   local msg = record.MESSAGE
   if record.SYSLOG_IDENTIFIER ~= "sudo" or type(msg) ~= "string" then
@@ -51,21 +55,28 @@ function sudo_command_trim(tag, timestamp, record)
   if msg:find(" : (command continued) ", 1, true) then
     return -1, timestamp, record
   end
-  local env = msg:find("ENV=", 1, true)
-  local cmd = msg:find("COMMAND=", env or 1, true)
+  -- Each points at the `;` (or `:` after the user) before the field's name.
+  local cmd = msg:find(" [:;] COMMAND=")
+  local env = msg:find(" [:;] ENV=")
+  if env ~= nil and cmd ~= nil and env > cmd then
+    env = nil
+  end
   if cmd == nil then
     if env == nil then
       return 0, timestamp, record
     end
-    record.MESSAGE = msg:sub(1, env - 1) .. "ENV=(removed)"
+    record.MESSAGE = msg:sub(1, env + 2) .. "ENV=(removed)"
     return 2, timestamp, record
   end
-  local program = msg:match("^%S*", cmd + 8)
-  if env ~= nil and env < cmd then
-    record.MESSAGE = msg:sub(1, env - 1) .. "ENV=(removed) ; COMMAND=" .. program
-  else
-    record.MESSAGE = msg:sub(1, cmd + 7) .. program
+  local program = msg:match("^%S*", cmd + 11)
+  if env == nil then
+    record.MESSAGE = msg:sub(1, cmd + 10) .. program
+    return 2, timestamp, record
   end
+  if msg:find(" [:;] COMMAND=", cmd + 1) then
+    program = "(unknown)"
+  end
+  record.MESSAGE = msg:sub(1, env + 2) .. "ENV=(removed) ; COMMAND=" .. program
   return 2, timestamp, record
 end
 
