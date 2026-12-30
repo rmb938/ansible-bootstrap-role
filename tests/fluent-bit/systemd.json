@@ -14,37 +14,52 @@
     {
       "name": "sudo-command-args",
       "input": {"SYSLOG_IDENTIFIER": "sudo", "_PID": "100", "MESSAGE": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/curl -H Authorization:FAKESECRET https://example.invalid"},
-      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "process": {"pid": 100}, "message": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/curl"}
+      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "process": {"pid": 100}, "message": "sudo: alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/curl", "user": {"name": "alice"}, "system": {"auth": {"sudo": {"tty": "pts/0", "pwd": "/home/alice", "user": "root", "command": "/usr/bin/curl"}}}, "event": {"category": ["process"], "type": ["start"]}}
+    },
+    {
+      "name": "sudo-padded-user",
+      "input": {"SYSLOG_IDENTIFIER": "sudo", "_UID": "1000", "MESSAGE": "  ubuntu : TTY=pts/0 ; PWD=/home/ubuntu ; USER=root ; COMMAND=/bin/sh -c echo BECOME-SUCCESS-x ; /usr/bin/python3 FAKESECRET"},
+      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "sudo: ubuntu : TTY=pts/0 ; PWD=/home/ubuntu ; USER=root ; COMMAND=/bin/sh", "user": {"id": "1000", "name": "ubuntu"}, "system": {"auth": {"sudo": {"tty": "pts/0", "pwd": "/home/ubuntu", "user": "root", "command": "/bin/sh"}}}, "event": {"category": ["process"], "type": ["start"]}}
+    },
+    {
+      "name": "sudo-error-and-optional-keys",
+      "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "   alice : 3 incorrect password attempts ; HOST=h1 ; TTY=pts/1 ; PWD=/tmp ; USER=postgres ; GROUP=postgres ; COMMAND=/usr/bin/psql -W FAKESECRET"},
+      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "sudo: alice : 3 incorrect password attempts ; HOST=h1 ; TTY=pts/1 ; PWD=/tmp ; USER=postgres ; GROUP=postgres ; COMMAND=/usr/bin/psql", "user": {"name": "alice"}, "system": {"auth": {"sudo": {"error": "3 incorrect password attempts", "host": "h1", "tty": "pts/1", "pwd": "/tmp", "user": "postgres", "group": "postgres", "command": "/usr/bin/psql"}}}, "event": {"category": ["process"], "type": ["start"]}}
+    },
+    {
+      "name": "sudo-pwd-holds-separator",
+      "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "alice : TTY=pts/0 ; PWD=/home/alice/a ; b ; USER=root ; COMMAND=/usr/bin/id"},
+      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "sudo: alice : TTY=pts/0 ; PWD=/home/alice/a ; b ; USER=root ; COMMAND=/usr/bin/id", "user": {"name": "alice"}, "system": {"auth": {"sudo": {"tty": "pts/0", "pwd": "/home/alice/a ; b", "user": "root", "command": "/usr/bin/id"}}}, "event": {"category": ["process"], "type": ["start"]}}
     },
     {
       "name": "sudo-env-and-command",
       "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=TOKEN=FAKESECRET B=2 ; COMMAND=/usr/bin/env -i FAKESECRET"},
-      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=(removed) ; COMMAND=/usr/bin/env"}
+      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "sudo: alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=(removed) ; COMMAND=/usr/bin/env", "user": {"name": "alice"}, "system": {"auth": {"sudo": {"tty": "pts/0", "pwd": "/home/alice", "user": "root", "env": "(removed)", "command": "/usr/bin/env"}}}, "event": {"category": ["process"], "type": ["start"]}}
     },
     {
       "name": "sudo-env-value-holds-command",
       "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=FOO=COMMAND=FAKESECRET ; COMMAND=/usr/bin/ls"},
-      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=(removed) ; COMMAND=/usr/bin/ls"}
+      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "sudo: alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=(removed) ; COMMAND=/usr/bin/ls", "user": {"name": "alice"}, "system": {"auth": {"sudo": {"tty": "pts/0", "pwd": "/home/alice", "user": "root", "env": "(removed)", "command": "/usr/bin/ls"}}}, "event": {"category": ["process"], "type": ["start"]}}
     },
     {
       "name": "sudo-env-value-holds-separator",
       "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=FOO=a ; COMMAND=FAKESECRET ; COMMAND=/usr/bin/ls -l FAKESECRET"},
-      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=(removed) ; COMMAND=(unknown)"}
+      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "sudo: alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=(removed) ; COMMAND=(unknown)", "user": {"name": "alice"}, "system": {"auth": {"sudo": {"tty": "pts/0", "pwd": "/home/alice", "user": "root", "env": "(removed)", "command": "(unknown)"}}}, "event": {"category": ["process"], "type": ["start"]}}
     },
     {
       "name": "sudo-arg-holds-env",
       "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/curl -u alice:FAKESECRET ENV=x"},
-      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/curl"}
+      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "sudo: alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/curl", "user": {"name": "alice"}, "system": {"auth": {"sudo": {"tty": "pts/0", "pwd": "/home/alice", "user": "root", "command": "/usr/bin/curl"}}}, "event": {"category": ["process"], "type": ["start"]}}
     },
     {
       "name": "sudo-arg-holds-env-field",
       "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/sh -c 'echo FAKESECRET ; ENV=x'"},
-      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/sh"}
+      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "sudo: alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/sh", "user": {"name": "alice"}, "system": {"auth": {"sudo": {"tty": "pts/0", "pwd": "/home/alice", "user": "root", "command": "/usr/bin/sh"}}}, "event": {"category": ["process"], "type": ["start"]}}
     },
     {
       "name": "sudo-env-no-command",
       "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=TOKEN=FAKESECRET"},
-      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=(removed)"}
+      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "sudo: alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=(removed)", "user": {"name": "alice"}, "system": {"auth": {"sudo": {"tty": "pts/0", "pwd": "/home/alice", "user": "root", "env": "(removed)"}}}}
     },
     {
       "name": "sudo-command-continued",
