@@ -151,7 +151,7 @@
     {
       "name": "ansible-invoked",
       "input": {"SYSLOG_IDENTIFIER": "ansible-ansible.builtin.command", "MESSAGE": "Invoked with _raw_params=echo FAKESECRET chdir=None"},
-      "expect": {"service": {"name": "ansible-ansible.builtin.command"}, "log": {"syslog": {"appname": "ansible-ansible.builtin.command"}}, "message": "Invoked"}
+      "expect": {"service": {"name": "ansible-ansible.builtin.command"}, "log": {"syslog": {"appname": "ansible-ansible.builtin.command"}}, "message": "Invoked ansible.builtin.command (arguments removed)"}
     },
     {
       "name": "ansible-other-kept",

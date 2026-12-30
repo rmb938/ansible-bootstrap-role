@@ -191,10 +191,11 @@ local function first_word(s)
 end
 
 -- Ansible modules log their arguments over syslog as `Invoked with k=v ...` (ident ansible-<module>,
--- module_utils/basic.py _log_invocation; no_log values are masked, the rest is not).
+-- module_utils/basic.py _log_invocation; no_log values are masked, the rest is not). The module name
+-- (the ident without `ansible-`) stays in the message so the line reads on its own.
 local function ansible_trim(record, msg)
   if msg:sub(1, 13) == "Invoked with " then
-    return "Invoked"
+    return "Invoked " .. record.SYSLOG_IDENTIFIER:sub(9) .. " (arguments removed)"
   end
 end
 
