@@ -472,6 +472,114 @@ local function sudo_fields(out, msg)
   out.message = "sudo: " .. msg:gsub("^%s+", "")
 end
 
+-- pam_unix session lines, any PAM service (pam_unix.so pam_unix_sess.c):
+--   pam_unix(<service>:session): session opened for user <user>[(uid=<uid>)] by <login>[(uid=<uid>)]
+--   pam_unix(<service>:session): session closed for user <user>
+-- Classified like Elastic's system.auth pipeline (message.yml, grok-pam-users/-category and the
+-- session processors): event.category session, event.action logged-on/logged-off, event.type
+-- start/end, event.outcome success. Users:
+--   * by <login>: who opened it → user.name (+ its uid → user.id when the record has none);
+--     <user> → user.effective.name / .id (sudo -i, su -l: `root ... by ubuntu`).
+--   * by (uid=N) with no login name, from sudo/su/runuser/polkit: <user> is only the effective user.
+--   * opened by a daemon for <user>: `by (uid=N)` from another service with N = 0 or N = <user>'s
+--     uid, or `by <user>(uid=N)` with N not <user>'s uid (pam_unix >= 1.5.3 logs the login name
+--     pam_loginuid set: sshd, login, systemd-user on Noble). <user> → user.name and
+--     user.effective.name, user.id = <user>'s uid, the daemon's uid → process.real_user.id; when journald's user.id was the daemon's uid,
+--     its group goes to process.real_group.id.
+--   * closed: <user> → user.name.
+-- Elastic's user.effective.* from the journald input (login uid ≠ process uid) doesn't apply here:
+-- our user.id is _UID and the login uid is user.audit.id.
+local PAM_SWITCH_SERVICES = {
+  sudo = true, ["sudo-i"] = true, su = true, ["su-l"] = true, runuser = true, ["runuser-l"] = true,
+  ["polkit-1"] = true,
+}
+
+-- `name(uid=N)`, `name(uid=getpwnam error)`, `name`, with optional quotes; `(uid=N)` alone = empty name.
+local function pam_account(s)
+  local name, uid = s:match("^['\"]?(.-)['\"]?%(uid=(.-)%)%s*$")
+  if name == nil then
+    name = s:match("^['\"]?(.-)['\"]?%s*$")
+  end
+  if uid ~= nil and not uid:match("^%d+$") then
+    uid = nil
+  end
+  return name, uid
+end
+
+local function pam_session_fields(out, msg)
+  local service, state, rest =
+    msg:match("^pam_unix%(([^:()%s]+):session%):%s+session%s+(%a+)%s+for%s+user%s+(.*)$")
+  if service == nil or (state ~= "opened" and state ~= "closed") then
+    return
+  end
+  local for_part, by_part = rest:match("^(.-)%s+by%s+(.*)$")
+  if for_part == nil then
+    for_part = rest
+  end
+  local foruser, foruid = pam_account(for_part)
+  local byuser, byuid
+  if by_part ~= nil then
+    byuser, byuid = pam_account(by_part)
+  end
+
+  put_path(out, "event.category", { "session" })
+  put_path(out, "event.outcome", "success")
+  if state == "closed" then
+    put_path(out, "event.action", "logged-off")
+    put_path(out, "event.type", { "end" })
+    if foruser ~= nil and foruser ~= "" then
+      put_path(out, "user.name", foruser)
+    end
+    return
+  end
+  put_path(out, "event.action", "logged-on")
+  put_path(out, "event.type", { "start" })
+
+  out.user = out.user or {}
+  local user = out.user
+  local daemon = byuid ~= nil and (
+    (byuser == "" and (byuid == foruid or (byuid == "0" and not PAM_SWITCH_SERVICES[service]))) or
+    (byuser ~= nil and byuser ~= "" and byuser == foruser and foruid ~= nil and byuid ~= foruid))
+
+  if daemon then
+    local id_was_daemon = user.id ~= nil and tostring(user.id) == byuid
+    if foruid ~= nil then
+      user.id = foruid
+    end
+    if id_was_daemon and user.group ~= nil and user.group.id ~= nil then
+      put_path(out, "process.real_group.id", user.group.id)
+      user.group.id = nil
+      if next(user.group) == nil then
+        user.group = nil
+      end
+    end
+    if id_was_daemon and foruid == nil then
+      user.id = nil
+    end
+    put_path(out, "process.real_user.id", byuid)
+    user.name = foruser
+    put_path(out, "user.effective.name", foruser)
+  else
+    if byuser ~= nil and byuser ~= "" then
+      user.name = byuser
+      put_path(out, "user.effective.name", foruser)
+    elseif byuser == "" then
+      put_path(out, "user.effective.name", foruser)
+    else
+      user.name = foruser
+    end
+    if byuid ~= nil and user.id == nil then
+      user.id = byuid
+    end
+  end
+  if foruid ~= nil then
+    put_path(out, "user.effective.id", foruid)
+  end
+  if next(user) == nil then
+    out.user = nil
+  end
+end
+
 -- service.name: the unit, else the syslog identifier (processes outside a unit), else `kernel` for
 -- kernel messages (no unit; boot alone writes ~1000).
 function journald_ecs(tag, timestamp, record)
@@ -504,8 +612,13 @@ function journald_ecs(tag, timestamp, record)
   if level then
     put_path(out, "log.level", level)
   end
-  if record.SYSLOG_IDENTIFIER == "sudo" and type(record.MESSAGE) == "string" then
-    sudo_fields(out, record.MESSAGE)
+  if type(record.MESSAGE) == "string" then
+    if record.SYSLOG_IDENTIFIER == "sudo" then
+      sudo_fields(out, record.MESSAGE)
+    end
+    if record.MESSAGE:sub(1, 9) == "pam_unix(" then
+      pam_session_fields(out, record.MESSAGE)
+    end
   end
   return 2, timestamp, out
 end

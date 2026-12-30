@@ -67,9 +67,54 @@
       "expect": "dropped"
     },
     {
-      "name": "sudo-other-message",
-      "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "pam_unix(sudo:session): session opened for user root(uid=0) by alice(uid=1000)"},
-      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "pam_unix(sudo:session): session opened for user root(uid=0) by alice(uid=1000)"}
+      "name": "pam-sudo-opened",
+      "input": {"SYSLOG_IDENTIFIER": "sudo", "_UID": "1000", "MESSAGE": "pam_unix(sudo:session): session opened for user root(uid=0) by alice(uid=1000)"},
+      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "pam_unix(sudo:session): session opened for user root(uid=0) by alice(uid=1000)", "user": {"id": "1000", "name": "alice", "effective": {"name": "root", "id": "0"}}, "event": {"category": ["session"], "type": ["start"], "action": "logged-on", "outcome": "success"}}
+    },
+    {
+      "name": "pam-sudo-closed",
+      "input": {"SYSLOG_IDENTIFIER": "sudo", "_UID": "1000", "MESSAGE": "pam_unix(sudo:session): session closed for user root"},
+      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "pam_unix(sudo:session): session closed for user root", "user": {"id": "1000", "name": "root"}, "event": {"category": ["session"], "type": ["end"], "action": "logged-off", "outcome": "success"}}
+    },
+    {
+      "name": "pam-sudo-no-login-name",
+      "input": {"SYSLOG_IDENTIFIER": "sudo", "_UID": "901", "_GID": "901", "MESSAGE": "pam_unix(sudo:session): session opened for user root(uid=0) by (uid=901)"},
+      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "pam_unix(sudo:session): session opened for user root(uid=0) by (uid=901)", "user": {"id": "901", "group": {"id": "901"}, "effective": {"name": "root", "id": "0"}}, "event": {"category": ["session"], "type": ["start"], "action": "logged-on", "outcome": "success"}}
+    },
+    {
+      "name": "pam-sudo-root-to-root-no-login-name",
+      "input": {"SYSLOG_IDENTIFIER": "sudo", "_UID": "0", "_GID": "0", "MESSAGE": "pam_unix(sudo:session): session opened for user root(uid=0) by (uid=0)"},
+      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "pam_unix(sudo:session): session opened for user root(uid=0) by (uid=0)", "user": {"id": "0", "name": "root", "effective": {"name": "root", "id": "0"}}, "process": {"real_user": {"id": "0"}, "real_group": {"id": "0"}}, "event": {"category": ["session"], "type": ["start"], "action": "logged-on", "outcome": "success"}}
+    },
+    {
+      "name": "pam-runuser-no-login-name",
+      "input": {"SYSLOG_IDENTIFIER": "runuser", "MESSAGE": "pam_unix(runuser:session): session opened for user kibana(uid=903) by (uid=0)"},
+      "expect": {"service": {"name": "runuser"}, "log": {"syslog": {"appname": "runuser"}}, "message": "pam_unix(runuser:session): session opened for user kibana(uid=903) by (uid=0)", "user": {"id": "0", "effective": {"name": "kibana", "id": "903"}}, "event": {"category": ["session"], "type": ["start"], "action": "logged-on", "outcome": "success"}}
+    },
+    {
+      "name": "pam-su-l-opened",
+      "input": {"SYSLOG_IDENTIFIER": "su", "_UID": "1000", "MESSAGE": "pam_unix(su-l:session): session opened for user root(uid=0) by ubuntu(uid=1000)"},
+      "expect": {"service": {"name": "su"}, "log": {"syslog": {"appname": "su"}}, "message": "pam_unix(su-l:session): session opened for user root(uid=0) by ubuntu(uid=1000)", "user": {"id": "1000", "name": "ubuntu", "effective": {"name": "root", "id": "0"}}, "event": {"category": ["session"], "type": ["start"], "action": "logged-on", "outcome": "success"}}
+    },
+    {
+      "name": "pam-sshd-opened-by-daemon",
+      "input": {"SYSLOG_IDENTIFIER": "sshd", "_SYSTEMD_UNIT": "ssh.service", "_UID": "0", "_GID": "0", "MESSAGE": "pam_unix(sshd:session): session opened for user ubuntu(uid=1000) by ubuntu(uid=0)"},
+      "expect": {"service": {"name": "ssh.service"}, "systemd": {"unit": "ssh.service"}, "log": {"syslog": {"appname": "sshd"}}, "message": "pam_unix(sshd:session): session opened for user ubuntu(uid=1000) by ubuntu(uid=0)", "user": {"id": "1000", "name": "ubuntu", "effective": {"name": "ubuntu", "id": "1000"}}, "process": {"real_user": {"id": "0"}, "real_group": {"id": "0"}}, "event": {"category": ["session"], "type": ["start"], "action": "logged-on", "outcome": "success"}}
+    },
+    {
+      "name": "pam-cron-opened-by-daemon-no-login-name",
+      "input": {"SYSLOG_IDENTIFIER": "CRON", "_UID": "0", "_GID": "0", "MESSAGE": "pam_unix(cron:session): session opened for user alice(uid=1000) by (uid=0)"},
+      "expect": {"service": {"name": "CRON"}, "log": {"syslog": {"appname": "CRON"}}, "message": "pam_unix(cron:session): session opened for user alice(uid=1000) by (uid=0)", "user": {"id": "1000", "name": "alice", "effective": {"name": "alice", "id": "1000"}}, "process": {"real_user": {"id": "0"}, "real_group": {"id": "0"}}, "event": {"category": ["session"], "type": ["start"], "action": "logged-on", "outcome": "success"}}
+    },
+    {
+      "name": "pam-daemon-no-uid-for-user",
+      "input": {"SYSLOG_IDENTIFIER": "CRON", "_UID": "0", "_GID": "0", "MESSAGE": "pam_unix(cron:session): session opened for user ghost(uid=getpwnam error) by (uid=0)"},
+      "expect": {"service": {"name": "CRON"}, "log": {"syslog": {"appname": "CRON"}}, "message": "pam_unix(cron:session): session opened for user ghost(uid=getpwnam error) by (uid=0)", "user": {"name": "ghost", "effective": {"name": "ghost"}}, "process": {"real_user": {"id": "0"}, "real_group": {"id": "0"}}, "event": {"category": ["session"], "type": ["start"], "action": "logged-on", "outcome": "success"}}
+    },
+    {
+      "name": "pam-not-a-session-line",
+      "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "pam_unix(sudo:auth): authentication failure; logname=alice uid=1000 euid=0 tty=/dev/pts/0 ruser=alice rhost=  user=alice"},
+      "expect": {"service": {"name": "sudo"}, "log": {"syslog": {"appname": "sudo"}}, "message": "pam_unix(sudo:auth): authentication failure; logname=alice uid=1000 euid=0 tty=/dev/pts/0 ruser=alice rhost=  user=alice"}
     },
     {
       "name": "sudo-no-message",
@@ -100,7 +145,7 @@
     {
       "name": "cmdline-cron-service",
       "input": {"SYSLOG_IDENTIFIER": "CRON", "_SYSTEMD_UNIT": "cron.service", "_CMDLINE": "/usr/sbin/CRON -f -P FAKESECRET", "MESSAGE": "pam_unix(cron:session): session opened for user root(uid=0) by root(uid=0)"},
-      "expect": {"service": {"name": "cron.service"}, "systemd": {"unit": "cron.service"}, "log": {"syslog": {"appname": "CRON"}}, "process": {"command_line": "/usr/sbin/CRON"}, "message": "pam_unix(cron:session): session opened for user root(uid=0) by root(uid=0)"}
+      "expect": {"service": {"name": "cron.service"}, "systemd": {"unit": "cron.service"}, "log": {"syslog": {"appname": "CRON"}}, "process": {"command_line": "/usr/sbin/CRON"}, "message": "pam_unix(cron:session): session opened for user root(uid=0) by root(uid=0)", "user": {"id": "0", "name": "root", "effective": {"name": "root", "id": "0"}}, "event": {"category": ["session"], "type": ["start"], "action": "logged-on", "outcome": "success"}}
     },
     {
       "name": "cmdline-atd-service",
