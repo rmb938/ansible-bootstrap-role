@@ -1,0 +1,167 @@
+{
+  "tag": "system.file.audit",
+  "filters": "02_system-files.conf",
+  "cases": [
+    {
+      "name": "execve-dropped",
+      "input": {"message": "type=EXECVE msg=audit(1798588800.25:20): argc=2 a0=\"cat\" a1=\"FAKESECRET\""},
+      "expect": "dropped"
+    },
+    {
+      "name": "execve-with-node-dropped",
+      "input": {"message": "node=host1 type=EXECVE msg=audit(1798588800.25:20): argc=1 a0=\"FAKESECRET\""},
+      "expect": "dropped"
+    },
+    {
+      "name": "proctitle-dropped",
+      "input": {"message": "type=PROCTITLE msg=audit(1798588800.25:20): proctitle=636174202F726F6F742F46414B45534543524554"},
+      "expect": "dropped"
+    },
+    {
+      "name": "user-cmd-args-trimmed",
+      "input": {"message": "type=USER_CMD msg=audit(1798588800.25:30): pid=2000 uid=1000 auid=1000 ses=3 subj=unconfined msg='cwd=\"/home/alice\" cmd=636174202F726F6F742F46414B45534543524554 exe=\"/usr/bin/sudo\" terminal=pts/0 res=success'"},
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "type=USER_CMD msg=audit(1798588800.25:30): pid=2000 uid=1000 auid=1000 ses=3 subj=unconfined msg='cwd=\"/home/alice\" cmd=\"cat\" exe=\"/usr/bin/sudo\" terminal=pts/0 res=success'",
+        "auditd": {"log": {"record_type": "USER_CMD", "sequence": 30, "ses": "3", "subj": "unconfined", "cwd": "/home/alice", "cmd": "cat", "terminal": "pts/0", "res": "success"}},
+        "user": {"id": "1000", "audit": {"id": "1000"}},
+        "process": {"pid": 2000, "executable": "/usr/bin/sudo"},
+        "event": {"outcome": "success"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "user-cmd-node-program-stays-hex",
+      "input": {"message": "node=host1 type=USER_CMD msg=audit(1798588800.5:31): pid=2001 uid=1000 auid=1000 ses=3 msg='cwd=\"/tmp\" cmd=2F746D702F612262202D2D746F6B656E2046414B45534543524554 exe=\"/usr/bin/sudo\" terminal=pts/1 res=failed'"},
+      "expect_timestamp": "2026-12-30T00:00:00.500000Z",
+      "expect": {
+        "message": "node=host1 type=USER_CMD msg=audit(1798588800.5:31): pid=2001 uid=1000 auid=1000 ses=3 msg='cwd=\"/tmp\" cmd=2F746D702F612262 exe=\"/usr/bin/sudo\" terminal=pts/1 res=failed'",
+        "auditd": {"log": {"record_type": "USER_CMD", "sequence": 31, "node": "host1", "ses": "3", "cwd": "/tmp", "cmd": "/tmp/a\"b", "terminal": "pts/1", "res": "failed"}},
+        "user": {"id": "1000", "audit": {"id": "1000"}},
+        "process": {"pid": 2001, "executable": "/usr/bin/sudo"},
+        "event": {"outcome": "failure"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "user-cmd-program-only-kept",
+      "input": {"message": "type=USER_CMD msg=audit(1798588800.25:32): pid=2002 uid=1000 auid=1000 ses=3 msg='cwd=\"/home/alice\" cmd=\"/usr/bin/ls\" exe=\"/usr/bin/sudo\" terminal=pts/0 res=success'"},
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "type=USER_CMD msg=audit(1798588800.25:32): pid=2002 uid=1000 auid=1000 ses=3 msg='cwd=\"/home/alice\" cmd=\"/usr/bin/ls\" exe=\"/usr/bin/sudo\" terminal=pts/0 res=success'",
+        "auditd": {"log": {"record_type": "USER_CMD", "sequence": 32, "ses": "3", "cwd": "/home/alice", "cmd": "/usr/bin/ls", "terminal": "pts/0", "res": "success"}},
+        "user": {"id": "1000", "audit": {"id": "1000"}},
+        "process": {"pid": 2002, "executable": "/usr/bin/sudo"},
+        "event": {"outcome": "success"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "syscall-enriched",
+      "input": {"message": "type=SYSCALL msg=audit(1798588800.25:40): arch=c000003e syscall=59 success=yes exit=0 a0=55d0 a1=55d1 items=2 ppid=1000 pid=1001 auid=4294967295 uid=0 gid=0 euid=0 ses=4294967295 tty=(none) comm=\"cron\" exe=\"/usr/sbin/cron\" subj=unconfined key=(null)\u001dARCH=x86_64 SYSCALL=execve AUID=\"unset\" UID=\"root\" GID=\"root\" EUID=\"root\""},
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "type=SYSCALL msg=audit(1798588800.25:40): arch=c000003e syscall=59 success=yes exit=0 a0=55d0 a1=55d1 items=2 ppid=1000 pid=1001 auid=4294967295 uid=0 gid=0 euid=0 ses=4294967295 tty=(none) comm=\"cron\" exe=\"/usr/sbin/cron\" subj=unconfined key=(null)\u001dARCH=x86_64 SYSCALL=execve AUID=\"unset\" UID=\"root\" GID=\"root\" EUID=\"root\"",
+        "auditd": {"log": {"record_type": "SYSCALL", "sequence": 40, "arch": "x86_64", "syscall": "59", "success": true, "exit": "0", "a0": "55d0", "a1": "55d1", "items": "2", "gid": "0", "euid": "0", "ses": "4294967295", "tty": "(none)", "subj": "unconfined", "ARCH": "x86_64", "SYSCALL": "execve", "AUID": "unset", "UID": "root", "GID": "root", "EUID": "root"}},
+        "user": {"id": "0", "name": "root", "audit": {"id": "4294967295"}},
+        "process": {"pid": 1001, "parent": {"pid": 1000}, "executable": "/usr/sbin/cron", "name": "cron"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "sockaddr-enriched-braces",
+      "input": {"message": "type=SOCKADDR msg=audit(1798588800.25:41): saddr=02000016C0A8170A0000000000000000\u001dSADDR={ saddr_fam=inet laddr=192.168.23.10 lport=22 }"},
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "type=SOCKADDR msg=audit(1798588800.25:41): saddr=02000016C0A8170A0000000000000000\u001dSADDR={ saddr_fam=inet laddr=192.168.23.10 lport=22 }",
+        "auditd": {"log": {"record_type": "SOCKADDR", "sequence": 41, "saddr": "02000016C0A8170A0000000000000000", "original_field": "saddr", "saddr_fam": "inet", "laddr": "192.168.23.10", "lport": 22}},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "login-renames",
+      "input": {"message": "type=LOGIN msg=audit(1798588800.25:42): pid=1 uid=0 subj=unconfined old-auid=4294967295 auid=1000 tty=(none) old-ses=4294967295 ses=3 res=1"},
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "type=LOGIN msg=audit(1798588800.25:42): pid=1 uid=0 subj=unconfined old-auid=4294967295 auid=1000 tty=(none) old-ses=4294967295 ses=3 res=1",
+        "auditd": {"log": {"record_type": "LOGIN", "sequence": 42, "subj": "unconfined", "old_auid": "4294967295", "tty": "(none)", "old_ses": "4294967295", "ses": "3", "res": "1"}},
+        "user": {"id": "0", "audit": {"id": "1000"}},
+        "process": {"pid": 1},
+        "event": {"outcome": "success"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "path-hex-decoded",
+      "input": {"message": "type=PATH msg=audit(1798588800.25:43): item=0 name=2F746D702F612062 inode=12 dev=fd:01 mode=0100644 ouid=0 nametype=NORMAL cap_fp=0"},
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "type=PATH msg=audit(1798588800.25:43): item=0 name=2F746D702F612062 inode=12 dev=fd:01 mode=0100644 ouid=0 nametype=NORMAL cap_fp=0",
+        "auditd": {"log": {"record_type": "PATH", "sequence": 43, "item": "0", "name": "/tmp/a b", "inode": "12", "dev": "fd:01", "mode": "0100644", "ouid": "0", "nametype": "NORMAL", "cap_fp": "0"}},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "cwd-control-character-caret",
+      "input": {"message": "type=CWD msg=audit(1798588800.25:44): cwd=6869096A"},
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "type=CWD msg=audit(1798588800.25:44): cwd=6869096A",
+        "auditd": {"log": {"record_type": "CWD", "sequence": 44, "cwd": "hi^Ij"}},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "hex-looking-value-kept-and-repeated-key",
+      "input": {"message": "type=PATH msg=audit(1798588800.25:45): item=0 item=1 name=414243 dir=41424"},
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "type=PATH msg=audit(1798588800.25:45): item=0 item=1 name=414243 dir=41424",
+        "auditd": {"log": {"record_type": "PATH", "sequence": 45, "item": ["0", "1"], "name": "414243", "dir": "41424"}},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "user-login-placeholders-dropped",
+      "input": {"message": "type=USER_LOGIN msg=audit(1798588800.25:46): pid=3000 uid=0 auid=4294967295 ses=4294967295 msg='op=login acct=\"alice\" exe=\"/usr/sbin/sshd\" hostname=? addr=192.168.26.5 terminal=sshd res=failed'"},
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "type=USER_LOGIN msg=audit(1798588800.25:46): pid=3000 uid=0 auid=4294967295 ses=4294967295 msg='op=login acct=\"alice\" exe=\"/usr/sbin/sshd\" hostname=? addr=192.168.26.5 terminal=sshd res=failed'",
+        "auditd": {"log": {"record_type": "USER_LOGIN", "sequence": 46, "ses": "4294967295", "op": "login", "acct": "alice", "addr": "192.168.26.5", "terminal": "sshd", "res": "failed"}},
+        "user": {"id": "0", "audit": {"id": "4294967295"}},
+        "process": {"pid": 3000, "executable": "/usr/sbin/sshd"},
+        "event": {"outcome": "failure"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "service-start-unknown-outcome",
+      "input": {"message": "type=SERVICE_START msg=audit(1798588800.25:47): pid=1 uid=0 auid=4294967295 ses=4294967295 msg='unit=consul comm=\"systemd\" exe=\"/usr/lib/systemd/systemd\" hostname=? addr=? terminal=? res=maybe'"},
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "type=SERVICE_START msg=audit(1798588800.25:47): pid=1 uid=0 auid=4294967295 ses=4294967295 msg='unit=consul comm=\"systemd\" exe=\"/usr/lib/systemd/systemd\" hostname=? addr=? terminal=? res=maybe'",
+        "auditd": {"log": {"record_type": "SERVICE_START", "sequence": 47, "ses": "4294967295", "unit": "consul", "res": "maybe"}},
+        "user": {"id": "0", "audit": {"id": "4294967295"}},
+        "process": {"pid": 1, "executable": "/usr/lib/systemd/systemd", "name": "systemd"},
+        "event": {"outcome": "unknown"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "avc-bare-words-skipped",
+      "input": {"message": "type=AVC msg=audit(1798588800.25:48): avc:  denied  { read } for  pid=10 comm=\"cat\" name=\"shadow\" dev=\"dm-0\" ino=5 scontext=a tcontext=b tclass=file permissive=0"},
+      "expect_timestamp": "2026-12-30T00:00:00.250000Z",
+      "expect": {
+        "message": "type=AVC msg=audit(1798588800.25:48): avc:  denied  { read } for  pid=10 comm=\"cat\" name=\"shadow\" dev=\"dm-0\" ino=5 scontext=a tcontext=b tclass=file permissive=0",
+        "auditd": {"log": {"record_type": "AVC", "sequence": 48, "name": "shadow", "dev": "dm-0", "ino": "5", "scontext": "a", "tcontext": "b", "tclass": "file", "permissive": "0"}},
+        "process": {"pid": 10, "name": "cat"},
+        "service": {"name": "auditd"}
+      }
+    },
+    {
+      "name": "not-an-audit-record-kept",
+      "input": {"message": "some line that is not an audit record"},
+      "expect": {"message": "some line that is not an audit record", "service": {"name": "auditd"}}
+    }
+  ]
+}

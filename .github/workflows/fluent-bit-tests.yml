@@ -1,0 +1,41 @@
+name: fluent-bit tests
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  lua:
+    # Noble, like the images.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The same package the role installs: newest fluent-bit from packages.fluentbit.io, its key
+      # checked against the role's checksum.
+      - name: Install fluent-bit
+        run: |
+          checksum="$(grep -A2 'url: https://packages.fluentbit.io/fluentbit.key' tasks/main.yaml \
+            | grep -oP 'checksum: sha256:\K[0-9a-f]{64}')"
+          curl -fsSL -o fluentbit.key https://packages.fluentbit.io/fluentbit.key
+          echo "${checksum}  fluentbit.key" | sha256sum -c -
+          sudo install -m 0644 fluentbit.key /usr/share/keyrings/fluentbit-keyring.asc
+          echo "deb [signed-by=/usr/share/keyrings/fluentbit-keyring.asc] https://packages.fluentbit.io/ubuntu/noble noble main" \
+            | sudo tee /etc/apt/sources.list.d/fluentbit.list
+          sudo apt-get update
+          sudo apt-get install -y fluent-bit
+          /opt/fluent-bit/bin/fluent-bit --version
+
+      # redact.lua treats a unit as transient while its file exists (see run.py).
+      - name: Create the test transient unit file
+        run: sudo install -D -m 0644 /dev/null /run/systemd/transient/fluent-bit-test-named.service
+
+      - name: Run tests
+        run: python3 tests/fluent-bit/run.py --fluent-bit /opt/fluent-bit/bin/fluent-bit
