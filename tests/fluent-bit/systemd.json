@@ -1,0 +1,218 @@
+{
+  "tag": "system.systemd.test",
+  "filters": "01_systemd.conf",
+  "cases": [
+    {
+      "name": "sudo-command-args",
+      "input": {"SYSLOG_IDENTIFIER": "sudo", "_PID": "100", "MESSAGE": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/curl -H Authorization:FAKESECRET https://example.invalid"},
+      "expect": {"service": {"name": "sudo", "pid": "100"}, "message": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; COMMAND=/usr/bin/curl"}
+    },
+    {
+      "name": "sudo-env-and-command",
+      "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=TOKEN=FAKESECRET B=2 ; COMMAND=/usr/bin/env -i FAKESECRET"},
+      "expect": {"service": {"name": "sudo"}, "message": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=(removed) ; COMMAND=/usr/bin/env"}
+    },
+    {
+      "name": "sudo-env-no-command",
+      "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=TOKEN=FAKESECRET"},
+      "expect": {"service": {"name": "sudo"}, "message": "alice : TTY=pts/0 ; PWD=/home/alice ; USER=root ; ENV=(removed)"}
+    },
+    {
+      "name": "sudo-command-continued",
+      "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "alice : (command continued) --password FAKESECRET"},
+      "expect": "dropped"
+    },
+    {
+      "name": "sudo-other-message",
+      "input": {"SYSLOG_IDENTIFIER": "sudo", "MESSAGE": "pam_unix(sudo:session): session opened for user root(uid=0) by alice(uid=1000)"},
+      "expect": {"service": {"name": "sudo"}, "message": "pam_unix(sudo:session): session opened for user root(uid=0) by alice(uid=1000)"}
+    },
+    {
+      "name": "sudo-no-message",
+      "input": {"SYSLOG_IDENTIFIER": "sudo"},
+      "expect": {"service": {"name": "sudo"}}
+    },
+    {
+      "name": "not-sudo-command-kept",
+      "input": {"SYSLOG_IDENTIFIER": "sshd", "_SYSTEMD_UNIT": "ssh.service", "MESSAGE": "COMMAND=/usr/bin/foo bar"},
+      "expect": {"service": {"name": "ssh.service"}, "message": "COMMAND=/usr/bin/foo bar"}
+    },
+
+    {
+      "name": "cmdline-login-uid",
+      "input": {"_SYSTEMD_UNIT": "consul.service", "_AUDIT_LOGINUID": "1000", "_CMDLINE": "bash -c echo FAKESECRET", "MESSAGE": "test"},
+      "expect": {"service": {"name": "consul.service"}, "_AUDIT_LOGINUID": "1000", "_CMDLINE": "bash", "message": "test"}
+    },
+    {
+      "name": "cmdline-user-slice",
+      "input": {"_SYSTEMD_UNIT": "user@1000.service", "_SYSTEMD_SLICE": "user-1000.slice", "_CMDLINE": "/usr/bin/foo --token FAKESECRET", "MESSAGE": "test"},
+      "expect": {"service": {"name": "user@1000.service"}, "_SYSTEMD_SLICE": "user-1000.slice", "_CMDLINE": "/usr/bin/foo", "message": "test"}
+    },
+    {
+      "name": "cmdline-comm-su",
+      "input": {"SYSLOG_IDENTIFIER": "su", "_COMM": "su", "_CMDLINE": "su -c FAKESECRET", "MESSAGE": "test"},
+      "expect": {"service": {"name": "su"}, "_COMM": "su", "_CMDLINE": "su", "message": "test"}
+    },
+    {
+      "name": "cmdline-cron-service",
+      "input": {"SYSLOG_IDENTIFIER": "CRON", "_SYSTEMD_UNIT": "cron.service", "_CMDLINE": "/usr/sbin/CRON -f -P FAKESECRET", "MESSAGE": "pam_unix(cron:session): session opened for user root(uid=0) by root(uid=0)"},
+      "expect": {"service": {"name": "cron.service"}, "_CMDLINE": "/usr/sbin/CRON", "message": "pam_unix(cron:session): session opened for user root(uid=0) by root(uid=0)"}
+    },
+    {
+      "name": "cmdline-atd-service",
+      "input": {"_SYSTEMD_UNIT": "atd.service", "_CMDLINE": "sh -c FAKESECRET", "MESSAGE": "test"},
+      "expect": {"service": {"name": "atd.service"}, "_CMDLINE": "sh", "message": "test"}
+    },
+    {
+      "name": "cmdline-session-scope",
+      "input": {"_SYSTEMD_UNIT": "session-12.scope", "_CMDLINE": "python3 -c FAKESECRET", "MESSAGE": "test"},
+      "expect": {"service": {"name": "session-12.scope"}, "_CMDLINE": "python3", "message": "test"}
+    },
+    {
+      "name": "cmdline-run-unit",
+      "input": {"_SYSTEMD_UNIT": "run-u42.service", "_CMDLINE": "/usr/bin/sleep FAKESECRET", "MESSAGE": "test"},
+      "expect": {"service": {"name": "run-u42.service"}, "_CMDLINE": "/usr/bin/sleep", "message": "test"}
+    },
+    {
+      "name": "cmdline-named-transient-unit",
+      "input": {"_SYSTEMD_UNIT": "fluent-bit-test-named.service", "_CMDLINE": "/usr/bin/curl FAKESECRET", "MESSAGE": "test"},
+      "expect": {"service": {"name": "fluent-bit-test-named.service"}, "_CMDLINE": "/usr/bin/curl", "message": "test"}
+    },
+    {
+      "name": "cmdline-system-service-kept",
+      "input": {"_SYSTEMD_UNIT": "consul.service", "_CMDLINE": "/usr/bin/consul agent -config-dir=/etc/consul.d", "MESSAGE": "test"},
+      "expect": {"service": {"name": "consul.service"}, "_CMDLINE": "/usr/bin/consul agent -config-dir=/etc/consul.d", "message": "test"}
+    },
+    {
+      "name": "cmdline-unit-without-transient-file-kept",
+      "input": {"_SYSTEMD_UNIT": "other-named.service", "_CMDLINE": "/usr/bin/foo --flag", "MESSAGE": "test"},
+      "expect": {"service": {"name": "other-named.service"}, "_CMDLINE": "/usr/bin/foo --flag", "message": "test"}
+    },
+    {
+      "name": "cmdline-unit-name-with-path-kept",
+      "input": {"_SYSTEMD_UNIT": "../../../etc/hostname", "_CMDLINE": "/usr/bin/foo --flag", "MESSAGE": "test"},
+      "expect": {"service": {"name": "../../../etc/hostname"}, "_CMDLINE": "/usr/bin/foo --flag", "message": "test"}
+    },
+    {
+      "name": "cmdline-object-and-coredump",
+      "input": {"SYSLOG_IDENTIFIER": "systemd-coredump", "_SYSTEMD_UNIT": "systemd-coredump@0-1-0.service", "_CMDLINE": "/usr/lib/systemd/systemd-coredump", "OBJECT_AUDIT_LOGINUID": "1000", "OBJECT_CMDLINE": "python3 x.py --password FAKESECRET", "COREDUMP_CMDLINE": "python3 x.py --password FAKESECRET", "COREDUMP_ENVIRON": "TOKEN=FAKESECRET", "MESSAGE": "Process 1234 (python3) of user 1000 dumped core."},
+      "expect": {"service": {"name": "systemd-coredump@0-1-0.service"}, "_CMDLINE": "/usr/lib/systemd/systemd-coredump", "OBJECT_AUDIT_LOGINUID": "1000", "OBJECT_CMDLINE": "python3", "message": "Process 1234 (python3) of user 1000 dumped core."}
+    },
+    {
+      "name": "cmdline-object-system-service-kept",
+      "input": {"SYSLOG_IDENTIFIER": "systemd-coredump", "OBJECT_SYSTEMD_UNIT": "consul.service", "OBJECT_CMDLINE": "/usr/bin/consul agent", "MESSAGE": "test"},
+      "expect": {"service": {"name": "systemd-coredump"}, "OBJECT_SYSTEMD_UNIT": "consul.service", "OBJECT_CMDLINE": "/usr/bin/consul agent", "message": "test"}
+    },
+
+    {
+      "name": "ansible-invoked",
+      "input": {"SYSLOG_IDENTIFIER": "ansible-ansible.builtin.command", "MESSAGE": "Invoked with _raw_params=echo FAKESECRET chdir=None"},
+      "expect": {"service": {"name": "ansible-ansible.builtin.command"}, "message": "Invoked"}
+    },
+    {
+      "name": "ansible-other-kept",
+      "input": {"SYSLOG_IDENTIFIER": "ansible-ansible.builtin.command", "MESSAGE": "Some other line"},
+      "expect": {"service": {"name": "ansible-ansible.builtin.command"}, "message": "Some other line"}
+    },
+    {
+      "name": "cron-cmd",
+      "input": {"SYSLOG_IDENTIFIER": "CRON", "_SYSTEMD_UNIT": "cron.service", "MESSAGE": "(root) CMD (curl -s -H 'X-Token: FAKESECRET' https://example.invalid)"},
+      "expect": {"service": {"name": "cron.service"}, "message": "(root) CMD (curl)"}
+    },
+    {
+      "name": "cron-end",
+      "input": {"SYSLOG_IDENTIFIER": "cron", "MESSAGE": "(alice) END (backup.sh --key FAKESECRET)"},
+      "expect": {"service": {"name": "cron"}, "message": "(alice) END (backup.sh)"}
+    },
+    {
+      "name": "cron-info-kept",
+      "input": {"SYSLOG_IDENTIFIER": "cron", "MESSAGE": "(CRON) INFO (pidfile fd = 3)"},
+      "expect": {"service": {"name": "cron"}, "message": "(CRON) INFO (pidfile fd = 3)"}
+    },
+    {
+      "name": "tailscaled-pty-command",
+      "input": {"SYSLOG_IDENTIFIER": "tailscaled", "_SYSTEMD_UNIT": "tailscaled.service", "MESSAGE": "ssh-session(sess-1): starting pty command: [/usr/sbin/tailscaled be-child ssh --uid=1000 --cmd=bash -c 'echo FAKESECRET']"},
+      "expect": {"service": {"name": "tailscaled.service"}, "message": "ssh-session(sess-1): starting pty command: [/usr/sbin/tailscaled be-child ssh --uid=1000 --cmd=bash]"}
+    },
+    {
+      "name": "tailscaled-non-pty-command",
+      "input": {"SYSLOG_IDENTIFIER": "tailscaled", "_SYSTEMD_UNIT": "tailscaled.service", "MESSAGE": "ssh-session(sess-2): starting non-pty command: [/usr/sbin/tailscaled be-child ssh --uid=1000 --cmd=cat /root/FAKESECRET]"},
+      "expect": {"service": {"name": "tailscaled.service"}, "message": "ssh-session(sess-2): starting non-pty command: [/usr/sbin/tailscaled be-child ssh --uid=1000 --cmd=cat]"}
+    },
+    {
+      "name": "tailscaled-other-kept",
+      "input": {"SYSLOG_IDENTIFIER": "tailscaled", "_SYSTEMD_UNIT": "tailscaled.service", "MESSAGE": "magicsock: endpoints changed"},
+      "expect": {"service": {"name": "tailscaled.service"}, "message": "magicsock: endpoints changed"}
+    },
+    {
+      "name": "polkitd-check-requested",
+      "input": {"SYSLOG_IDENTIFIER": "polkitd", "MESSAGE": "Unauthorized action org.freedesktop.systemd1.manage-units for unix-process:1234:567 [systemctl restart FAKESECRET] owned by unix-user:alice (check requested by system-bus-name::1.42 [/usr/bin/foo --x FAKESECRET])"},
+      "expect": {"service": {"name": "polkitd"}, "message": "Unauthorized action org.freedesktop.systemd1.manage-units for unix-process:1234:567 [systemctl] owned by unix-user:alice (check requested by system-bus-name::1.42 [/usr/bin/foo])"}
+    },
+    {
+      "name": "polkitd-operator-via-unit",
+      "input": {"SYSLOG_IDENTIFIER": "polkitd-helper", "_SYSTEMD_UNIT": "polkit.service", "MESSAGE": "Operator of unix-session:3 successfully authenticated as unix-user:alice to gain ONE-SHOT authorization for action org.freedesktop.policykit.exec for unix-process:1234:567 [pkexec cat FAKESECRET] (owned by unix-user:alice)"},
+      "expect": {"service": {"name": "polkit.service"}, "message": "Operator of unix-session:3 successfully authenticated as unix-user:alice to gain ONE-SHOT authorization for action org.freedesktop.policykit.exec for unix-process:1234:567 [pkexec] (owned by unix-user:alice)"}
+    },
+    {
+      "name": "polkitd-authentication-agent",
+      "input": {"SYSLOG_IDENTIFIER": "polkitd", "MESSAGE": "Registered Authentication Agent for unix-session:3 (system bus name :1.50 [/usr/bin/pkttyagent --notify-fd 5 --fallback FAKESECRET], object path /org/freedesktop/PolicyKit1/AuthenticationAgent, locale en_US.UTF-8)"},
+      "expect": {"service": {"name": "polkitd"}, "message": "Registered Authentication Agent for unix-session:3 (system bus name :1.50 [/usr/bin/pkttyagent], object path /org/freedesktop/PolicyKit1/AuthenticationAgent, locale en_US.UTF-8)"}
+    },
+    {
+      "name": "polkitd-other-kept",
+      "input": {"SYSLOG_IDENTIFIER": "polkitd", "MESSAGE": "Loading rules from directory /etc/polkit-1/rules.d"},
+      "expect": {"service": {"name": "polkitd"}, "message": "Loading rules from directory /etc/polkit-1/rules.d"}
+    },
+    {
+      "name": "pkexec-command",
+      "input": {"SYSLOG_IDENTIFIER": "pkexec", "MESSAGE": "alice: Executing command [USER=root] [TTY=/dev/pts/0] [CWD=/home/alice] [COMMAND=/usr/bin/cat /root/FAKESECRET]"},
+      "expect": {"service": {"name": "pkexec"}, "message": "alice: Executing command [USER=root] [TTY=/dev/pts/0] [CWD=/home/alice] [COMMAND=/usr/bin/cat]"}
+    },
+    {
+      "name": "kernel-audit-execve",
+      "input": {"SYSLOG_IDENTIFIER": "kernel", "_TRANSPORT": "kernel", "MESSAGE": "audit: type=1309 audit(1798588800.250:9): argc=2 a0=\"cat\" a1=\"FAKESECRET\""},
+      "expect": "dropped"
+    },
+    {
+      "name": "kernel-audit-proctitle",
+      "input": {"SYSLOG_IDENTIFIER": "kernel", "_TRANSPORT": "kernel", "MESSAGE": "audit: type=1327 audit(1798588800.250:9): proctitle=636174202F726F6F742F46414B45534543524554"},
+      "expect": "dropped"
+    },
+    {
+      "name": "kernel-audit-user-cmd",
+      "input": {"SYSLOG_IDENTIFIER": "kernel", "_TRANSPORT": "kernel", "MESSAGE": "audit: type=1123 audit(1798588800.250:10): pid=5 uid=1000 auid=1000 ses=1 msg='cwd=\"/home/alice\" cmd=636174202F726F6F742F46414B45534543524554 exe=\"/usr/bin/sudo\" terminal=pts/0 res=success'"},
+      "expect": {"_TRANSPORT": "kernel", "service": {"name": "kernel"}, "message": "audit: type=1123 audit(1798588800.250:10): pid=5 uid=1000 auid=1000 ses=1 msg='cwd=\"/home/alice\" cmd=\"cat\" exe=\"/usr/bin/sudo\" terminal=pts/0 res=success'"}
+    },
+    {
+      "name": "kernel-audit-other-kept",
+      "input": {"_TRANSPORT": "kernel", "MESSAGE": "audit: type=1100 audit(1798588800.250:11): pid=5 uid=0 msg='op=PAM:authentication res=success'"},
+      "expect": {"_TRANSPORT": "kernel", "service": {"name": "kernel"}, "message": "audit: type=1100 audit(1798588800.250:11): pid=5 uid=0 msg='op=PAM:authentication res=success'"}
+    },
+    {
+      "name": "manager-run-unit",
+      "input": {"SYSLOG_IDENTIFIER": "systemd", "_SYSTEMD_UNIT": "init.scope", "_PID": "1", "UNIT": "run-u7.service", "MESSAGE": "Started run-u7.service - /usr/bin/sleep 60 FAKESECRET."},
+      "expect": {"service": {"name": "init.scope", "pid": "1"}, "UNIT": "run-u7.service", "message": "Started run-u7.service"}
+    },
+    {
+      "name": "manager-named-transient-unit",
+      "input": {"SYSLOG_IDENTIFIER": "systemd", "_SYSTEMD_UNIT": "init.scope", "UNIT": "fluent-bit-test-named.service", "MESSAGE": "Starting fluent-bit-test-named.service - curl FAKESECRET..."},
+      "expect": {"service": {"name": "init.scope"}, "UNIT": "fluent-bit-test-named.service", "message": "Starting fluent-bit-test-named.service"}
+    },
+    {
+      "name": "manager-user-run-unit",
+      "input": {"SYSLOG_IDENTIFIER": "systemd", "_SYSTEMD_UNIT": "user@1000.service", "_UID": "1000", "USER_UNIT": "run-p3-i4.service", "MESSAGE": "Started run-p3-i4.service - /bin/foo FAKESECRET."},
+      "expect": {"service": {"name": "user@1000.service"}, "_UID": "1000", "USER_UNIT": "run-p3-i4.service", "message": "Started run-p3-i4.service"}
+    },
+    {
+      "name": "manager-system-unit-kept",
+      "input": {"SYSLOG_IDENTIFIER": "systemd", "_SYSTEMD_UNIT": "init.scope", "UNIT": "ssh.service", "MESSAGE": "Started ssh.service - OpenBSD Secure Shell server."},
+      "expect": {"service": {"name": "init.scope"}, "UNIT": "ssh.service", "message": "Started ssh.service - OpenBSD Secure Shell server."}
+    },
+    {
+      "name": "manager-other-message-kept",
+      "input": {"SYSLOG_IDENTIFIER": "systemd", "_SYSTEMD_UNIT": "init.scope", "UNIT": "run-u8.service", "MESSAGE": "run-u8.service: Deactivated successfully."},
+      "expect": {"service": {"name": "init.scope"}, "UNIT": "run-u8.service", "message": "run-u8.service: Deactivated successfully."}
+    }
+  ]
+}
