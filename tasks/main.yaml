@@ -591,6 +591,7 @@
     - fluent-bit/filters/02_system-files.conf
     - fluent-bit/filters/03_cloud.conf
     - fluent-bit/filters/04_log-level.conf
+    - fluent-bit/filters/05_boot-id.conf
     - fluent-bit-filters.d/00_placeholder.conf
   register: fluentbit_filters
 

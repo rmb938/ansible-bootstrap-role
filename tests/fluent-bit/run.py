@@ -19,6 +19,9 @@ A suite can also list `files`: paths (relative to /) that exist for its run, suc
 files. redact.lua looks for unit files under /etc/systemd/ and /usr/lib/systemd/; the runner
 points those at a fake root in its temp dir and creates the listed files there (empty).
 
+redact.lua's kernel boot_id file is a file in the temp dir too, holding the suite's `boot_id`
+(default BOOT_ID below); `"boot_id": null` = no such file.
+
 Run with fluent-bit on the host (CI installs it from packages.fluentbit.io):
   tests/fluent-bit/run.py --fluent-bit /opt/fluent-bit/bin/fluent-bit
 or in the upstream container:
@@ -38,6 +41,9 @@ TEMPLATES = HERE.parent.parent / "templates" / "etc"
 SCRIPT_PATH = "/etc/fluent-bit/scripts/redact.lua"
 # Unit file dirs in redact.lua, as quoted string prefixes; each goes under the fake root.
 UNIT_DIRS = ('"/etc/systemd/', '"/usr/lib/systemd/')
+BOOT_ID_PATH = '"/proc/sys/kernel/random/boot_id"'
+# A suite's default kernel boot_id (the file's form: a dashed UUID and a newline).
+BOOT_ID = "0b5e1d2c-3f4a-4b6c-8d7e-9f0a1b2c3d4e\n"
 # Input time of every case: 2026-12-30T00:00:00Z.
 INPUT_TIME = 1798588800
 INPUT_TIME_ISO = "2026-12-30T00:00:00.000000Z"
@@ -66,7 +72,9 @@ def render_lua(path, tmp):
         if prefix not in text:
             sys.exit(f"{path}: no {prefix} in it; update UNIT_DIRS in the runner")
         text = text.replace(prefix, f'"{tmp}/root{prefix[1:]}')
-    return text
+    if BOOT_ID_PATH not in text:
+        sys.exit(f"{path}: no {BOOT_ID_PATH} in it; update BOOT_ID_PATH in the runner")
+    return text.replace(BOOT_ID_PATH, f'"{tmp}/boot_id"')
 
 
 def config(suite, tmp):
@@ -74,6 +82,9 @@ def config(suite, tmp):
         path = tmp / "root" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
+    boot_id = suite.get("boot_id", BOOT_ID)
+    if boot_id is not None:
+        (tmp / "boot_id").write_text(boot_id)
     filters = tmp / "filters.conf"
     filters.write_text(render(TEMPLATES / "fluent-bit" / "filters" / suite["filters"], tmp))
     (tmp / "redact.lua").write_text(

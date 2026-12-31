@@ -1,0 +1,12 @@
+{
+  "tag": "system.file.audit",
+  "filters": "05_boot-id.conf",
+  "boot_id": "not-a-boot-id\n",
+  "cases": [
+    {
+      "name": "unexpected-boot-id",
+      "input": {"host": {"name": "vm"}, "message": "m"},
+      "expect": {"host": {"name": "vm"}, "message": "m"}
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "tag": "system.systemd.ssh.service",
+  "filters": "05_boot-id.conf",
+  "cases": [
+    {
+      "name": "journal-not-matched",
+      "input": {"host": {"name": "vm"}, "message": "m"},
+      "expect": {"host": {"name": "vm"}, "message": "m"}
+    }
+  ]
+}

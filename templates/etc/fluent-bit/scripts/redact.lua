@@ -1017,3 +1017,46 @@ function audit_parse(tag, timestamp, record)
   end
   return 1, tonumber(epoch) or timestamp, record
 end
+
+-- host.boot.id for records that aren't from the journal (log files: audit.log, unattended-upgrades,
+-- the images' own tails), so the docs of a VM's old and new boots can be told apart after a roll,
+-- like the journal's (_BOOT_ID, journald_ecs). The kernel's boot_id, read once when fluent-bit
+-- loads the script: it's fluent-bit's boot, not the line's, so lines written before a reboot and
+-- shipped after it get the new boot's ID. Same form as _BOOT_ID: 32 lower-case hex digits, no
+-- dashes (boot_id is a dashed UUID). Unreadable or unexpected: no field.
+local BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"
+
+local function read_boot_id()
+  local f = io.open(BOOT_ID_PATH, "r")
+  if f == nil then
+    return nil
+  end
+  local line = f:read("*l")
+  f:close()
+  if line == nil then
+    return nil
+  end
+  local id = line:gsub("-", ""):lower()
+  if #id ~= 32 or id:find("[^0-9a-f]") then
+    return nil
+  end
+  return id
+end
+
+local BOOT_ID = read_boot_id()
+
+-- Needs the `host` table (00_hostname.conf); a host.boot.id already set is kept.
+function file_boot_id(tag, timestamp, record)
+  if BOOT_ID == nil or type(record.host) ~= "table" then
+    return 0, timestamp, record
+  end
+  local boot = record.host.boot
+  if boot == nil then
+    record.host.boot = { id = BOOT_ID }
+  elseif type(boot) == "table" and boot.id == nil then
+    boot.id = BOOT_ID
+  else
+    return 0, timestamp, record
+  end
+  return 2, timestamp, record
+end

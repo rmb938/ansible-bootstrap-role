@@ -1,0 +1,12 @@
+{
+  "tag": "system.file.audit",
+  "filters": "05_boot-id.conf",
+  "boot_id": null,
+  "cases": [
+    {
+      "name": "no-boot-id-file",
+      "input": {"host": {"name": "vm"}, "message": "m"},
+      "expect": {"host": {"name": "vm"}, "message": "m"}
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "tag": "service.openbao.audit",
+  "filters": "05_boot-id.conf",
+  "cases": [
+    {
+      "name": "image-tail-gets-id",
+      "input": {"host": {"name": "openbao-1.us-homelab1.hl.rmb938.me"}, "message": "{}"},
+      "expect": {"host": {"name": "openbao-1.us-homelab1.hl.rmb938.me", "boot": {"id": "0b5e1d2c3f4a4b6c8d7e9f0a1b2c3d4e"}}, "message": "{}"}
+    }
+  ]
+}
