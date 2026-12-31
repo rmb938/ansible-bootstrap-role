@@ -565,28 +565,48 @@
     - redact.lua
   register: fluentbit_scripts
 
-- name: Create fluentbit filters directory
+# The role's filters, each included by name from fluent-bit.conf (in order). Images put
+# their own in /etc/fluent-bit-filters.d/.
+- name: Create fluentbit filters directories
   ansible.builtin.file:
-    path: /etc/fluent-bit-filters.d/
+    path: "{{ item }}"
     state: directory
     mode: "0755"
     owner: root
     group: root
+  with_items:
+    - /etc/fluent-bit/filters/
+    - /etc/fluent-bit-filters.d/
 
 - name: Configure fluentbit filters
   ansible.builtin.template:
-    src: etc/fluent-bit-filters.d/{{ item }}
-    dest: /etc/fluent-bit-filters.d/{{ item }}
+    src: etc/{{ item }}
+    dest: /etc/{{ item }}
     mode: "0644"
     owner: root
     group: root
+  with_items:
+    - fluent-bit/filters/00_hostname.conf
+    - fluent-bit/filters/01_systemd.conf
+    - fluent-bit/filters/02_system-files.conf
+    - fluent-bit/filters/03_cloud.conf
+    - fluent-bit/filters/04_log-level.conf
+    - fluent-bit-filters.d/00_placeholder.conf
+  register: fluentbit_filters
+
+# The role's filters used to be in fluent-bit-filters.d; there the wildcard would load
+# them a second time, out of order.
+- name: Remove old fluentbit filters
+  ansible.builtin.file:
+    path: /etc/fluent-bit-filters.d/{{ item }}
+    state: absent
   with_items:
     - 00_hostname.conf
     - 01_systemd.conf
     - 02_system-files.conf
     - 03_cloud.conf
     - 04_log-level.conf
-  register: fluentbit_filters
+  register: fluentbit_old_filters
 
 - name: Create fluentbit parsers directory
   ansible.builtin.file:
@@ -650,6 +670,7 @@
     fluentbit_old_inputs.changed or
     fluentbit_scripts.changed or
     fluentbit_filters.changed or
+    fluentbit_old_filters.changed or
     fluentbit_parsers.changed
     )
 
