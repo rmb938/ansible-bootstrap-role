@@ -32,6 +32,14 @@
 -a always,exit -F path=/usr/bin/sudo -F perm=x -F auid>=1000 -F auid!=unset -k privileged
 -a always,exit -F path=/usr/bin/su -F perm=x -F auid>=1000 -F auid!=unset -k privileged
 
+## Every program run by a real user, incl. under sudo (auid survives it) and its children.
+## After the sudo/su rules: the kernel uses the first matching rule, so those keep their key.
+## The EXECVE records (arguments) go to the commands data stream, redacted (fluent-bit).
+-a always,exit -F arch=b64 -S execve,execveat -F auid>=1000 -F auid!=unset -k exec
+{% if ansible_architecture == "x86_64" %}
+-a always,exit -F arch=b32 -S execve,execveat -F auid>=1000 -F auid!=unset -k exec
+{% endif %}
+
 ## Time changes by real users (timesyncd's own adjustments have no auid and are skipped)
 -a always,exit -F arch=b64 -S adjtimex,settimeofday,clock_settime -F auid>=1000 -F auid!=unset -k time-change
 {% if ansible_architecture == "x86_64" %}
