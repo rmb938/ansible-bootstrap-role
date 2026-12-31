@@ -283,6 +283,10 @@
       # 4.2/4.3 inactive, we don't run a host firewall yet. Its sysctl.conf also
       # carries log_martians=0, which conflicts with 3.3.9.
       - ufw
+      # bash runs it with the mistyped command as its argument, so a password
+      # pasted at the prompt would land in the audit EXECVE records.
+      - command-not-found
+      - python3-commandnotfound
     state: absent
     purge: true
     autoremove: true
