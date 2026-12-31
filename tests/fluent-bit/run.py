@@ -2,7 +2,7 @@
 """Tests for the fluent-bit filters and redact.lua, run through a real fluent-bit.
 
 Each suite (a JSON file next to this script) names a tag and a filter file from
-templates/etc/fluent-bit-filters.d/. Its cases go in on stdin as records with that tag,
+templates/etc/fluent-bit/filters/. Its cases go in on stdin as records with that tag,
 through the real filter file and redact.lua, and come out on stdout as JSON lines. Every
 case's output must equal its `expect` record (or be gone, for `"expect": "dropped"`), and
 no output may contain FAKESECRET.
@@ -75,7 +75,7 @@ def config(suite, tmp):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
     filters = tmp / "filters.conf"
-    filters.write_text(render(TEMPLATES / "fluent-bit-filters.d" / suite["filters"], tmp))
+    filters.write_text(render(TEMPLATES / "fluent-bit" / "filters" / suite["filters"], tmp))
     (tmp / "redact.lua").write_text(
         render_lua(TEMPLATES / "fluent-bit" / "scripts" / "redact.lua", tmp))
     conf = tmp / "fluent-bit.conf"
